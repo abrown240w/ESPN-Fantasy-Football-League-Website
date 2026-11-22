@@ -43,7 +43,7 @@ export default async (req) => {
   };
   let list;
   try {
-    list = (await Promise.all([get(filter(["ONTEAM"], 400)), get(filter(["FREEAGENT", "WAIVERS"], 200))])).flat();
+    list = (await Promise.all([get(filter(["ONTEAM"], 400)), get(filter(["FREEAGENT", "WAIVERS"], 1500))])).flat();
   } catch {
     return json(502, { error: "upstream", message: "Couldn't load weekly points from ESPN." });
   }

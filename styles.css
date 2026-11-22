@@ -525,6 +525,8 @@ table.data.pt-table th { z-index: 2; }
 .pt-table tr.is-poss td.pt-player { box-shadow: inset 4px 0 0 #c98a00, inset -1px 0 0 var(--grid); }
 .pt-table tr.is-rz td.pt-player { box-shadow: inset 4px 0 0 #d32f2f, inset -1px 0 0 var(--grid); }
 .pt-table .nm-short { display: none; }
+.pt-table tr.tbl-more td { padding: 10px 12px; background: var(--surface); }
+.pt-table tr.tbl-more button { position: sticky; left: 12px; }
 .pt-sub { font-size: .72rem; color: var(--muted); font-weight: 400; white-space: nowrap; }
 .pt-player .pt-sub { white-space: normal; }
 #ut-mode button { white-space: nowrap; }
@@ -2951,3 +2953,52 @@ html.po-mode[data-theme="dark"] .er-chip[data-chip="bracket"] .er-chip-t, html.p
   html.po-mode:not([data-theme="light"]) .er-chip[data-chip="bracket"] { background: linear-gradient(135deg, #3b2d07, #5c450e); border-color: var(--gold); box-shadow: 0 0 0 1px rgba(212,167,44,.25); }
   html.po-mode:not([data-theme="light"]) .er-chip[data-chip="bracket"] .er-chip-t, html.po-mode:not([data-theme="light"]) .er-chip[data-chip="bracket"] .er-chip-s { color: var(--gold-hi); }
 }
+
+/* Points allowed (Vs defense) popup */
+.modal-card.dvp-card { width: min(1080px, 100%); }
+.dvp-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.dvp-filters select { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); font: inherit; font-size: .9rem; }
+.dvp-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 2px 0 10px; font-size: .92rem; }
+.dvp-sum .nfl-ic { width: 22px; height: 22px; }
+.dvp-sum > span:last-child { color: var(--ink-2); flex-basis: 100%; }
+.dvp-note { margin: 8px 0 4px; }
+.dvp-table th .dvp-g { display: block; font-size: .62rem; color: var(--accent-ink); letter-spacing: .06em; margin-bottom: 1px; }
+.dvp-table th:not(:has(.dvp-g)) { vertical-align: bottom; }
+.dvp-table .dvp-gs { border-left: 1px solid var(--grid); }
+.dvp-table td.num, .dvp-table th.num { min-width: 42px; }
+.dvp-table .pt-player { min-width: 168px; }
+.dvp-wk { display: inline-block; min-width: 40px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.dvp-x { width: 22px; height: 22px; margin-right: 6px; border-radius: 6px; border: 1px solid var(--btn-line); background: var(--surface); color: var(--accent-ink); font: inherit; font-weight: 800; line-height: 1; cursor: pointer; padding: 0; }
+.dvp-week.open td { background: var(--surface-2); }
+.dvp-sub td { font-size: .85rem; color: var(--ink-2); }
+.dvp-sub .pt-player { padding-left: 38px; }
+.dvp-pl { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.dvp-bye td { color: var(--muted); }
+.dvp-foot td { font-weight: 700; border-top: 2px solid var(--grid); background: var(--surface-2); }
+.dvp-foot + .dvp-foot td { border-top: 0; }
+.dvp-team { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+.oprk.dvp-link { cursor: pointer; }
+.oprk.dvp-link:hover { outline: 1px solid currentColor; }
+@media (max-width: 640px) {
+  .pl-nav [data-dvpopen] .pt-lbl { display: none; }
+  .dvp-table .pt-player { min-width: 118px; }
+  .dvp-sub .pt-player { padding-left: 14px; }
+  .dvp-wk { min-width: 34px; }
+}
+.dvp-table .dvp-pts { border-right: 1px solid var(--grid); }
+.dvp-table td.dvp-pts { color: var(--ink); }
+.dvp-table :is(.dvp-week, .dvp-bye, .dvp-foot) .pt-player, .dvp-all .pt-player { white-space: nowrap; }
+/* Player card, Vs defense tab: his remaining opponents */
+.dvp-next { display: flex; gap: 5px; overflow-x: auto; padding: 2px 0 8px; margin-bottom: 4px; align-items: stretch; scrollbar-width: thin; }
+.dvp-next > .small { flex: none; align-self: center; margin-right: 2px; }
+.dvp-chip { flex: none; display: grid; justify-items: center; gap: 0; min-width: 52px; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; line-height: 1.15; }
+.dvp-chip span { font-size: .62rem; color: var(--muted); font-weight: 700; }
+.dvp-chip b { font-size: .8rem; }
+.dvp-chip i { font-style: normal; font-size: .64rem; font-weight: 700; border-radius: 4px; padding: 0 4px; margin-top: 1px; background: var(--surface-2); color: var(--ink-2); }
+.dvp-chip.tough i { background: #fde4e4; color: #a12626; }
+.dvp-chip.easy i { background: #e3f4e8; color: #146c2e; }
+.dvp-chip.active { border-color: var(--btn); box-shadow: inset 0 0 0 1px var(--btn); background: var(--surface-2); }
+.dvp-chip.bye { cursor: default; opacity: .55; }
+:root[data-theme="dark"] .dvp-chip.tough i { background: rgba(211,47,47,.24); color: #ff9e9e; }
+:root[data-theme="dark"] .dvp-chip.easy i { background: rgba(22,163,74,.22); color: #8fe0a8; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .dvp-chip.tough i { background: rgba(211,47,47,.24); color: #ff9e9e; } :root:not([data-theme="light"]) .dvp-chip.easy i { background: rgba(22,163,74,.22); color: #8fe0a8; } }

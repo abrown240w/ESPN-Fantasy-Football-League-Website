@@ -37,6 +37,7 @@ const ICONS = {
   "cloud-rain": '<path d="M7 18a4.6 4.4 0 0 1 0 -9a5 4.5 0 0 1 11 2h1a3.5 3.5 0 0 1 0 7"/> <path d="M11 13v2m0 3v2m4 -5v2m0 3v2"/>',
   "cloud-storm": '<path d="M7 18a4.6 4.4 0 0 1 0 -9a5 4.5 0 0 1 11 2h1a3.5 3.5 0 0 1 0 7h-1"/> <path d="M13 14l-2 4l3 0l-2 4"/>',
   "external-link": '<path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6"/> <path d="M11 13l9 -9"/> <path d="M15 4h5v5"/>',
+  "shield": '<path d="M12 3a12 12 0 0 0 8.5 3a12 12 0 0 1 -8.5 15a12 12 0 0 1 -8.5 -15a12 12 0 0 0 8.5 -3"/>',
   "eye": '<path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/> <path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6"/>',
   "first-aid-kit": '<path d="M8 8v-2a2 2 0 0 1 2 -2h4a2 2 0 0 1 2 2v2"/> <path d="M4 8m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/> <path d="M10 14h4"/> <path d="M12 12v4"/>',
   "key": '<path d="M16.555 3.843l3.602 3.602a2.877 2.877 0 0 1 0 4.069l-2.643 2.643a2.877 2.877 0 0 1 -4.069 0l-.301 -.301l-6.558 6.558a2 2 0 0 1 -1.239 .578l-.175 .008h-1.172a1 1 0 0 1 -.993 -.883l-.007 -.117v-1.172a2 2 0 0 1 .467 -1.284l.119 -.13l.414 -.414h2v-2h2v-2l2.144 -2.144l-.301 -.301a2.877 2.877 0 0 1 0 -4.069l2.643 -2.643a2.877 2.877 0 0 1 4.069 0z"/> <path d="M15 9h.01"/>',
@@ -504,10 +505,20 @@ function sortableTable(cols, rows, sortState, onSort, opts = {}) {
     return (typeof x === "string" ? x.localeCompare(y) : x - y) * sortState.dir;
   });
   const head = cols.map((c) => `<th class="${c.num ? "num " : ""}${c.cls || ""} ${c.key ? "sortable" : ""} ${c.key === sortState.key ? "sorted" + (sortState.dir > 0 ? " asc" : "") : ""}" data-key="${c.key || ""}" ${c.title ? `title="${esc(c.title)}"` : ""}>${c.label}</th>`).join("");
-  const body = sorted.map((r) => `<tr class="${opts.rowClass ? opts.rowClass(r) : ""}">${cols.map((c) => `<td class="${c.num ? "num " : ""}${c.cls || ""}">${c.render ? c.render(r) : esc(r[c.key])}</td>`).join("")}</tr>`).join("");
+  // opts.limit: draw only the first rows (after sorting), with a "Show more" row that calls opts.onMore.
+  const cut = opts.limit && sorted.length > opts.limit ? opts.limit : null;
+  const body = (cut ? sorted.slice(0, cut) : sorted).map((r) => `<tr class="${opts.rowClass ? opts.rowClass(r) : ""}">${cols.map((c) => `<td class="${c.num ? "num " : ""}${c.cls || ""}">${c.render ? c.render(r) : esc(r[c.key])}</td>`).join("")}</tr>`).join("");
   const wrap = document.createElement("div");
   wrap.className = "table-wrap";
-  wrap.innerHTML = `<table class="data ${opts.tableClass || ""}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  const more = cut ? `<tr class="tbl-more"><td colspan="${cols.length}"><button type="button" class="link-btn" data-more>Show ${Math.min(opts.step || cut, sorted.length - cut)} more <span class="muted">(${cut} of ${sorted.length} shown)</span></button></td></tr>` : "";
+  wrap.innerHTML = `<table class="data ${opts.tableClass || ""}"><thead><tr>${head}</tr></thead><tbody>${body}${more}</tbody></table>`;
+  wrap.querySelector("[data-more]")?.addEventListener("click", () => {
+    const holder = wrap.parentElement, left = wrap.scrollLeft, top = wrap.scrollTop, y = scrollY;
+    opts.onMore();
+    const next = holder?.querySelector(".table-wrap");
+    if (next) { next.scrollLeft = left; next.scrollTop = top; }
+    scrollTo(scrollX, y);
+  });
   wrap.querySelectorAll("th.sortable").forEach((th) => th.addEventListener("click", () => {
     const key = th.dataset.key;
     const holder = wrap.parentElement, left = wrap.scrollLeft, top = wrap.scrollTop, y = scrollY;
@@ -543,8 +554,9 @@ function oprkChip(p) {
   const o = p.opp;
   if (!o?.rank) return "";
   const cls = o.rank <= 10 ? "tough" : o.rank >= 23 ? "easy" : "";
-  const tip = `<b>${esc(o.team)} vs ${esc(p.pos)}s: ${ordinal(o.rank)}</b>Allows ${f1(o.avg)} fantasy pts per game to ${esc(p.pos)}s. 1st = toughest matchup, 32nd = easiest.`;
-  return `<span class="oprk ${cls}" data-tip="${esc(tip)}">${ordinal(o.rank)}</span>`;
+  const dvp = ["QB", "RB", "WR", "TE", "K"].includes(p.pos) && NFL_NAMES[o.team];
+  const tip = `<b>${esc(o.team)} vs ${esc(p.pos)}s: ${ordinal(o.rank)}</b>Allows ${f1(o.avg)} fantasy pts per game to ${esc(p.pos)}s. 1st = toughest matchup, 32nd = easiest.${dvp ? "<br><i>Click for their week by week.</i>" : ""}`;
+  return `<span class="oprk ${cls} ${dvp ? "dvp-link" : ""}" data-tip="${esc(tip)}" ${dvp ? `data-dvp-def="${esc(o.team)}" data-dvp-pos="${esc(p.pos)}" role="button" tabindex="0"` : ""}>${ordinal(o.rank)}</span>`;
 }
 function oppHtml(p) {
   const o = p.opp;
@@ -1742,7 +1754,7 @@ function paintWatchCount() {
 const playersNav = (cur, mine) => {
   const c = watchCounts(), inj = !DESK.matches;
   return `<div class="pl-nav"><div class="seg pl-seg">${[["avail", "Available"], ["all", `<span class="nm-full">All players</span><span class="nm-short">All</span>`]].map(([k, l]) => `<button type="button" data-plm="${k}" class="${cur === k && !state.players.watch ? "active" : ""}">${l}</button>`).join("")}</div>
-  ${c || inj ? `<div class="pl-tools">${c ? `<button type="button" data-watchf class="pl-tool ${state.players.watch ? "active" : ""}" title="Your watch list: available / total">${ic("eye")} <b>${c.avail}/${c.total}</b></button>` : ""}${inj ? `<button type="button" data-injr class="pl-tool" title="Injury Report" aria-label="Injury Report">${ic("first-aid-kit")}</button>` : ""}${inj && cur && state.tab === "players" ? `<button type="button" data-plsched class="pl-tool ${state.players.view === "sched" ? "active" : ""}" aria-pressed="${state.players.view === "sched"}" title="Week-by-week schedule and points" aria-label="Schedule view">${ic("calendar")}</button>` : ""}</div>` : ""}
+  ${`<div class="pl-tools">${c ? `<button type="button" data-watchf class="pl-tool ${state.players.watch ? "active" : ""}" title="Your watch list: available / total">${ic("eye")} <b>${c.avail}/${c.total}</b></button>` : ""}${inj ? `<button type="button" data-injr class="pl-tool" title="Injury Report" aria-label="Injury Report">${ic("first-aid-kit")}</button>` : ""}<button type="button" data-dvpopen class="pl-tool" title="Points allowed: what each defense gives up to each position" aria-label="Points allowed by defense">${ic("shield")}<span class="pt-lbl"> Vs defense</span></button>${inj && cur && state.tab === "players" ? `<button type="button" data-plsched class="pl-tool ${state.players.view === "sched" ? "active" : ""}" aria-pressed="${state.players.view === "sched"}" title="Week-by-week schedule and points" aria-label="Schedule view">${ic("calendar")}</button>` : ""}</div>`}
   ${mine ? `<button type="button" data-plmine class="pl-tool pl-mine-btn ${mine.on ? "active" : ""}" aria-pressed="${mine.on}" ${mine.off ? "disabled" : ""} title="Include your own team's players" aria-label="My team">${ic("user")}<span class="pt-lbl"> My team</span></button>` : ""}</div>`;
 };
 document.addEventListener("click", (e) => {
@@ -1753,6 +1765,7 @@ document.addEventListener("click", (e) => {
   if (wf) { state.players.watch = !state.players.watch; renderPlayers(); return; }
   if (m) { state.players.mode = m.dataset.plm; state.players.watch = false; if (state.tab === "players") renderPlayers(); else switchTab("players"); }
   else if (inj) openInjuryReport();
+  else if (e.target.closest(".pl-nav [data-dvpopen]")) openDvp(state.players.pos, undefined);
 });
 
 // ---------- Players tab: Schedule view ----------
@@ -2335,11 +2348,15 @@ const PCOLS = {
   watch: { key: "", label: ic("eye"), cls: "pt-watch", title: "Your ESPN watch list", render: (p) => watchBox(p.id) },
 };
 // Draws a player table into `el`; header clicks re-sort it in place.
-function drawPlayerTable(el, keys, rows, sortState, sp, empty) {
+// The free-agent pool is every available player ESPN lists (900 or so), so the table draws the top 150 for the
+// current sort and adds 150 more at a time; search and the filters still look through all of them.
+const PT_STEP = 150;
+function drawPlayerTable(el, keys, rows, sortState, sp, empty, shown = PT_STEP) {
   if (!rows.length) { el.innerHTML = `<p class="muted pr-empty">${empty}</p>`; return; }
   const cols = keys.map((k) => { const c = typeof k === "object" ? k : PCOLS[k]; return c.render ? { ...c, render: (r) => c.render(r, sp) } : c; });
-  const redraw = () => drawPlayerTable(el, keys, rows, sortState, sp, empty);
-  el.replaceChildren(sortableTable(cols, rows, sortState, redraw, { rowClass: (p) => `${gsState(p)} ${myRow(p.teamId)}`, tableClass: "pt-table" }));
+  const redraw = () => drawPlayerTable(el, keys, rows, sortState, sp, empty, shown);
+  el.replaceChildren(sortableTable(cols, rows, sortState, redraw, { rowClass: (p) => `${gsState(p)} ${myRow(p.teamId)}`, tableClass: "pt-table",
+    limit: shown, step: PT_STEP, onMore: () => drawPlayerTable(el, keys, rows, sortState, sp, empty, shown + PT_STEP) }));
 }
 
 // Position filter as a row of buttons (same feel as the injury report).
@@ -6678,6 +6695,202 @@ function openInjuryReport() {
   const draw = () => { if (el.isConnected) renderInjuries(el, draw); };
   draw();
 }
+// ---------- Vs Defense: what each NFL defense allows to a position, week by week ----------
+// From nflverse's weekly stats (/api/dvp): every QB, RB, WR, TE and kicker's line, tagged with the defense he
+// played. A popup, opened from the shield button on the Players tab or by clicking an opponent-rank chip
+// ("vs ARI 16th"), which opens on that position and defense.
+// Row stats: [cmp, att, passYd, passTd, int, sacked, carries, rushYd, rushTd, targets, rec, recYd, recTd,
+//             fumblesLost, twoPoint, fgMade, fgAtt, fgLong, patMade, patAtt, standardPts, pprPts]
+const DVP_POS = ["QB", "RB", "WR", "TE", "K"];
+const DVP_SCORING = [["league", "League scoring"], ["ppr", "PPR"], ["half", "Half PPR"], ["std", "Standard"]];
+const ABBR_PRO = Object.fromEntries(Object.entries(PRO).map(([id, a]) => [a, Number(id)]));
+const nflNick = (t) => (NFL_NAMES[t] || t).split(" ").pop();
+async function fetchDvp() {
+  if (state.demo) throw new Error("Points allowed isn't available in the demo league.");
+  const res = await fetch(`/api/dvp?season=${encodeURIComponent(state.base.season)}`);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.message || "Couldn't load points allowed.");
+  return body;
+}
+function ensureDvp() {
+  const key = String(state.base.season);
+  if (state.dvp?.key === key) return state.dvp;
+  if (state.dvpLoading !== key) {
+    state.dvpLoading = key;
+    fetchDvp()
+      .then((d) => { state.dvp = { key, ...d }; })
+      .catch((e) => { state.dvp = { key, error: e.message }; })
+      .finally(() => { state.dvpLoading = null; state.dvpDraw?.(); });
+  }
+  return null;
+}
+// One player-game's fantasy points. League scoring: ESPN's own points for that week (your league's exact
+// rules); for the odd player ESPN doesn't list, standard plus your league's points per catch.
+function dvpPts(r, mode, WK) {
+  const s = r[6];
+  if (mode === "league") {
+    const a = typeof r[3] === "number" ? WK?.players?.[r[3]]?.a?.[r[0]] : null;
+    if (a != null) return a;
+    const rp = (state.base.raw?.settings?.scoringSettings?.scoringItems || []).find((i) => i.statId === 53)?.points ?? 1;
+    return s[20] + rp * s[10];
+  }
+  return mode === "ppr" ? s[21] : mode === "half" ? s[20] + 0.5 * s[10] : s[20];
+}
+// Add up stat lines (longest field goal: the longest, not the sum).
+function dvpSum(list, mode, WK) {
+  const t = new Array(22).fill(0);
+  let pts = 0;
+  for (const r of list) { r[6].forEach((v, i) => { t[i] = i === 17 ? Math.max(t[i], v) : t[i] + v; }); pts += dvpPts(r, mode, WK); }
+  return { s: t, pts };
+}
+// Columns per position: [group, label, value from a summed line, decimals (2 = an average), tooltip].
+const dvpAvg = (a, b) => (b ? a / b : null);
+const DVP_COLS = {
+  QB: [["Passing", "Cmp", (s) => s[0]], ["Passing", "Att", (s) => s[1]], ["Passing", "Yd", (s) => s[2]], ["Passing", "TD", (s) => s[3]], ["Passing", "Int", (s) => s[4]],
+    ["Rushing", "Att", (s) => s[6]], ["Rushing", "Yd", (s) => s[7]], ["Rushing", "TD", (s) => s[8]], ["", "FL", (s) => s[13], 0, "Fumbles lost"]],
+  RB: [["Rushing", "Att", (s) => s[6]], ["Rushing", "Yd", (s) => s[7]], ["Rushing", "Avg", (s) => dvpAvg(s[7], s[6]), 2, "Yards per carry"], ["Rushing", "TD", (s) => s[8]],
+    ["Receiving", "Tgt", (s) => s[9]], ["Receiving", "Rec", (s) => s[10]], ["Receiving", "Yd", (s) => s[11]], ["Receiving", "Avg", (s) => dvpAvg(s[11], s[10]), 2, "Yards per catch"], ["Receiving", "TD", (s) => s[12]],
+    ["", "FL", (s) => s[13], 0, "Fumbles lost"]],
+  WR: [["Receiving", "Tgt", (s) => s[9]], ["Receiving", "Rec", (s) => s[10]], ["Receiving", "Yd", (s) => s[11]], ["Receiving", "Avg", (s) => dvpAvg(s[11], s[10]), 2, "Yards per catch"], ["Receiving", "TD", (s) => s[12]],
+    ["Rushing", "Att", (s) => s[6]], ["Rushing", "Yd", (s) => s[7]], ["Rushing", "TD", (s) => s[8]], ["", "FL", (s) => s[13], 0, "Fumbles lost"]],
+  K: [["Kicking", "FGM", (s) => s[15], 0, "Field goals made"], ["Kicking", "FGA", (s) => s[16], 0, "Field goals tried"], ["Kicking", "Lng", (s) => s[17], 0, "Longest field goal"],
+    ["Kicking", "XPM", (s) => s[18], 0, "Extra points made"], ["Kicking", "XPA", (s) => s[19], 0, "Extra points tried"]],
+};
+DVP_COLS.TE = DVP_COLS.WR;
+const DVP_NAME = { QB: "Quarterbacks", RB: "Running backs", WR: "Wide receivers", TE: "Tight ends", K: "Kickers" };
+
+// Every defense's season against the position: games, totals, points per game (and over its last 4 games).
+function dvpTable(D, pos, mode, WK) {
+  const out = {};
+  for (const def of Object.keys(NFL_NAMES)) {
+    const g = D.games[def] || {}, wks = D.weeks.filter((w) => g[w]);
+    const mine = D.rows.filter((r) => r[1] === def && r[5] === pos);
+    const tot = dvpSum(mine, mode, WK), last = wks.slice(-4);
+    const lastPts = dvpSum(mine.filter((r) => last.includes(r[0])), mode, WK).pts;
+    out[def] = { def, games: wks.length, s: tot.s, pts: tot.pts, ppg: dvpAvg(tot.pts, wks.length), last4: dvpAvg(lastPts, last.length) };
+  }
+  // Rank like ESPN's: 1st = fewest points allowed (toughest matchup), 32nd = most (easiest).
+  Object.values(out).filter((x) => x.games).sort((a, b) => a.ppg - b.ppg).forEach((x, i) => { x.rank = i + 1; });
+  return out;
+}
+const dvpRankChip = (x, pos) => (x?.rank ? `<span class="oprk ${x.rank <= 10 ? "tough" : x.rank >= 23 ? "easy" : ""}" title="${ordinal(x.rank)} vs ${pos}s: 1st = fewest points allowed (toughest), 32nd = most">${ordinal(x.rank)}</span>` : "");
+
+function openDvp(pos, def) {
+  const tip = $("tooltip"); if (tip) tip.hidden = true;
+  const f = (state.dvpF ||= { pos: "RB", def: "ALL", mode: "league", open: new Set(), sort: { key: "ppg", dir: -1 } });
+  if (DVP_POS.includes(pos)) f.pos = pos;
+  if (def !== undefined) f.def = NFL_NAMES[def] ? def : "ALL";
+  f.open = new Set();
+  showModal(`<div class="pm-head"><h2 id="pl-modal-title">${ic("shield")} Points Allowed</h2></div><div class="dvp-pop"></div>`);
+  $("pl-modal").querySelector(".modal-card").classList.add("pm-full", "dvp-card");
+  const el = $("pl-modal-body").querySelector(".dvp-pop");
+  const draw = () => { if (!el.isConnected) { state.dvpDraw = null; return; } renderDvp(el, draw); };
+  state.dvpDraw = draw;
+  draw();
+}
+// f: the popup's settings (state.dvpF), or a player card's (fixed position, his upcoming opponents in f.upcoming).
+function renderDvp(el, redraw, f = state.dvpF) {
+  const D = ensureDvp(), WK = f.mode === "league" ? ensureWeekly(() => state.dvpDraw?.()) : null;
+  if (!D || (f.mode === "league" && !WK)) { el.innerHTML = `<div class="loading"><span class="spinner"></span> Loading points allowed…</div>`; return; }
+  if (D.error) { el.innerHTML = `<div class="banner">${esc(D.error)}</div>`; return; }
+  if (!D.weeks.length) { el.innerHTML = `<p class="muted">No games yet this season. nflverse posts the stats the day after games.</p>`; return; }
+  const pos = f.pos, cols = DVP_COLS[pos], T = dvpTable(D, pos, f.mode, WK);
+  const scoringName = DVP_SCORING.find(([k]) => k === f.mode)[1];
+  const teams = Object.keys(NFL_NAMES).sort((a, b) => nflNick(a).localeCompare(nflNick(b)));
+  const owners = new Map((state.week?.sides || []).flatMap((sd) => sd.players.map((p) => [String(p.id), sd.teamId])));
+  const ownerTag = (id) => { const t = owners.get(String(id)); return t ? `<span class="inj-owner" title="${esc(team(t).name)}">${esc(team(t).abbrev)}</span>` : ""; };
+  const starts = (i) => !!cols[i][0] && cols[i][0] !== cols[i - 1]?.[0];
+  // Column headers: the group name ("Rushing") over the first column of each group.
+  const heads = cols.map(([g, l, , , tip], i) => `<th class="num ${starts(i) ? "dvp-gs" : ""}" ${tip ? `title="${esc(tip)}"` : ""}>${starts(i) ? `<span class="dvp-g">${g}</span>` : ""}${l}</th>`).join("");
+  // A row's stat cells: totals, or per game (perGame = the number of games) for the Average row.
+  const cells = (s, perGame = 0) => cols.map(([, l, get, dec], i) => {
+    const v = get(s);
+    const txt = v == null ? "–" : dec === 2 ? v.toFixed(2) : perGame && l !== "Lng" ? (v / perGame).toFixed(1) : String(Math.round(v * 10) / 10);
+    return `<td class="num ${starts(i) ? "dvp-gs" : ""}">${txt}</td>`;
+  }).join("");
+
+  // Player card: his remaining opponents as chips (ESPN's rank vs his position), tap one to see that defense.
+  const upcoming = f.upcoming?.length ? `<div class="dvp-next" aria-label="Upcoming opponents">${f.upcoming.map((u) => u.opp
+    ? `<button type="button" data-dvpchip="${u.opp}" class="dvp-chip ${u.opp === f.def ? "active" : ""} ${u.rank ? (u.rank <= 10 ? "tough" : u.rank >= 23 ? "easy" : "") : ""}" title="Week ${u.wk}: ${u.home ? "vs" : "at"} ${esc(NFL_NAMES[u.opp] || u.opp)}${u.rank ? ` · ESPN rank ${ordinal(u.rank)} vs ${pos}s` : ""}"><span>W${u.wk}</span><b>${u.home ? "" : "@"}${esc(u.opp)}</b>${u.rank ? `<i>${ordinal(u.rank)}</i>` : ""}</button>`
+    : `<span class="dvp-chip bye"><span>W${u.wk}</span><b>BYE</b></span>`).join("")}</div>` : "";
+  const controls = `${upcoming}<div class="filters dvp-filters">
+      ${f.card ? "" : `<div class="seg" id="dvp-pos">`}${f.card ? "" : `${DVP_POS.map((p) => `<button type="button" data-p="${p}" class="${p === pos ? "active" : ""}">${p}</button>`).join("")}</div>`}
+      <select id="dvp-def" aria-label="Defense"><option value="ALL">All defenses</option>${teams.map((t) => `<option value="${t}" ${t === f.def ? "selected" : ""}>vs ${esc(nflNick(t))}</option>`).join("")}</select>
+      <select id="dvp-mode" aria-label="Scoring">${DVP_SCORING.map(([k, l]) => `<option value="${k}" ${k === f.mode ? "selected" : ""}>${l}</option>`).join("")}</select>
+    </div>`;
+
+  if (f.def === "ALL") {
+    // Every defense, most points allowed first; click one for its week by week.
+    const list = Object.values(T).filter((x) => x.games);
+    const rcols = [
+      { key: "def", label: "Defense", cls: "pt-player", sort: (x) => nflNick(x.def), dir: 1, render: (x) => `<button type="button" class="linkish dvp-team" data-dvpdef="${x.def}">${proIc(ABBR_PRO[x.def])} ${esc(nflNick(x.def))}</button>` },
+      { key: "rank", label: "Rank", num: true, dir: 1, title: "1st = fewest points allowed (toughest), 32nd = most (easiest)", render: (x) => dvpRankChip(x, pos) },
+      { key: "ppg", label: "Pts/G", num: true, title: `Fantasy points per game allowed to ${pos}s (${scoringName})`, render: (x) => `<strong>${f1(x.ppg)}</strong>` },
+      { key: "last4", label: "Last 4", num: true, title: "Points per game over its last 4 games (▲ more than its season average, ▼ fewer)",
+        render: (x) => `${f1(x.last4)}${x.last4 != null && x.ppg && Math.abs(x.last4 - x.ppg) >= 0.5 ? ` <span class="trend ${x.last4 > x.ppg ? "pos" : "neg"}">${x.last4 > x.ppg ? "▲" : "▼"}</span>` : ""}` },
+      { key: "games", label: "G", num: true, title: "Games played" },
+      ...cols.filter(([, , , dec]) => dec !== 2).map(([g, l, get, , tip], i) => ({ key: `c${i}`, label: `${g ? `<span class="dvp-g">${g.slice(0, 4)}</span>` : ""}${l}`, num: true,
+        title: l === "Lng" ? "Longest field goal" : `${tip || `${g} ${l}`.trim()} per game`,
+        sort: (x) => (l === "Lng" ? get(x.s) : get(x.s) / x.games), render: (x) => (l === "Lng" ? String(get(x.s)) : (get(x.s) / x.games).toFixed(1)) })),
+    ];
+    if (!rcols.some((c) => c.key === f.sort.key)) f.sort = { key: "ppg", dir: -1 };
+    el.innerHTML = `${controls}<p class="small muted dvp-note">${DVP_NAME[pos]} against every defense, per game. Click a defense for its week by week.</p><div class="dvp-tbl"></div>${nvCredit()}`;
+    el.querySelector(".dvp-tbl").replaceChildren(sortableTable(rcols, list, f.sort, redraw, { tableClass: "pt-table dvp-table dvp-all" }));
+  } else {
+    const def = f.def, X = T[def], g = D.games[def] || {};
+    const mine = D.rows.filter((r) => r[1] === def && r[5] === pos);
+    const n = X?.games || 0;
+    const most = X?.rank ? Object.values(T).filter((x) => x.games).length + 1 - X.rank : null;
+    const summary = n ? `<div class="dvp-sum">${proIc(ABBR_PRO[def])} <strong>${esc(NFL_NAMES[def])}</strong> ${dvpRankChip(X, pos)}
+        <span>Allow <b>${f1(X.ppg)}</b> pts a game to ${pos}s, the ${most <= 16 ? (most === 1 ? "most" : `${ordinal(most)} most`) : X.rank === 1 ? "fewest" : `${ordinal(X.rank)} fewest`} in the NFL${X.last4 != null ? ` · last 4 games: <b>${f1(X.last4)}</b>` : ""}</span></div>` : "";
+    // A week only part of the way posted (nflverse adds each day's games the next day): a team missing from it
+    // hasn't played yet, rather than being on a bye. A full week has 26 or more teams (at most 6 byes).
+    const teamsIn = (wk) => Object.values(D.games).filter((x) => x[wk]).length;
+    const rows = D.weeks.map((wk) => {
+      const off = g[wk];
+      if (!off) {
+        const note = teamsIn(wk) >= 24 ? "Bye" : "Not played yet";
+        return `<tr class="dvp-bye"><td class="pt-player"><span class="dvp-wk">Wk ${wk}</span> <span class="muted">${note}</span></td><td colspan="${cols.length + 1}"></td></tr>`;
+      }
+      const list = mine.filter((r) => r[0] === wk), S = dvpSum(list, f.mode, WK), open = f.open.has(wk);
+      const head = `<tr class="dvp-week ${open ? "open" : ""}"><td class="pt-player"><button type="button" class="dvp-x" data-dvpwk="${wk}" aria-expanded="${open}" title="${open ? "Hide" : "Show"} each player">${open ? "−" : "+"}</button><span class="dvp-wk">Wk ${wk}</span> ${proIc(ABBR_PRO[off])} <span class="nm-full">${esc(nflNick(off))} ${pos}s</span><span class="nm-short">${esc(off)}</span></td><td class="num dvp-pts"><strong>${f1(S.pts)}</strong></td>${cells(S.s)}</tr>`;
+      if (!open) return head;
+      const subs = list.map((r) => ({ r, pts: dvpPts(r, f.mode, WK) })).sort((a, b) => b.pts - a.pts).map(({ r, pts }) => {
+        const name = typeof r[3] === "number" ? plinkNm({ id: r[3], name: r[4] }, false) : `<span class="nm-full">${esc(r[4])}</span><span class="nm-short">${esc(shortName(r[4]))}</span>`;
+        return `<tr class="dvp-sub"><td class="pt-player"><span class="dvp-pl">${name} ${ownerTag(r[3])}</span></td><td class="num dvp-pts">${f1(pts)}</td>${cells(r[6])}</tr>`;
+      }).join("");
+      return head + (subs || `<tr class="dvp-sub"><td class="pt-player muted">No ${pos}s recorded</td><td colspan="${cols.length + 1}"></td></tr>`);
+    }).join("");
+    const foot = n ? `<tr class="dvp-foot"><td class="pt-player">Average</td><td class="num dvp-pts"><strong>${f1(X.ppg)}</strong></td>${cells(X.s, n)}</tr>
+      <tr class="dvp-foot"><td class="pt-player">Season <span class="muted small">(${n} game${n === 1 ? "" : "s"})</span></td><td class="num dvp-pts"><strong>${f1(X.pts)}</strong></td>${cells(X.s)}</tr>` : "";
+    el.innerHTML = `${controls}${summary}<div class="table-wrap"><table class="data pt-table dvp-table"><thead><tr><th class="pt-player">${pos}s vs ${esc(nflNick(def))}</th><th class="num dvp-pts" title="Fantasy points (${esc(scoringName)})">Pts</th>${heads}</tr></thead>
+      <tbody>${rows}${foot}</tbody></table></div>
+      <p class="small muted dvp-note"><button type="button" class="linkish" data-dvpdef="ALL">‹ All defenses</button> · Tap + on a week to see each player.</p>${nvCredit()}`;
+  }
+
+  el.querySelectorAll("#dvp-pos button").forEach((b) => b.addEventListener("click", () => { f.pos = b.dataset.p; f.open = new Set(); redraw(); }));
+  el.querySelectorAll("[data-dvpchip]").forEach((b) => b.addEventListener("click", () => { f.def = b.dataset.dvpchip; f.open = new Set(); redraw(); }));
+  el.querySelector("#dvp-def").addEventListener("change", (e) => { f.def = e.target.value; f.open = new Set(); redraw(); });
+  el.querySelector("#dvp-mode").addEventListener("change", (e) => { f.mode = e.target.value; redraw(); });
+  el.querySelectorAll("[data-dvpdef]").forEach((b) => b.addEventListener("click", () => { f.def = b.dataset.dvpdef; f.open = new Set(); redraw(); el.closest(".modal-card")?.scrollTo({ top: 0 }); }));
+  el.querySelectorAll("[data-dvpwk]").forEach((b) => b.addEventListener("click", () => {
+    const wk = Number(b.dataset.dvpwk), wrap = el.querySelector(".table-wrap"), top = wrap?.scrollTop, card = el.closest(".modal-card"), y = card?.scrollTop;
+    f.open.has(wk) ? f.open.delete(wk) : f.open.add(wk);
+    redraw();
+    const w2 = el.querySelector(".table-wrap");
+    if (w2 && top != null) w2.scrollTop = top;
+    if (card && y != null) card.scrollTop = y;
+  }));
+}
+// Opponent-rank chips ("16th") open the popup on that position and defense. Capture, so a row's own click
+// handler (opening a player card) doesn't also fire.
+document.addEventListener("click", (e) => {
+  const c = e.target.closest?.("[data-dvp-def]");
+  if (!c) return;
+  e.preventDefault(); e.stopPropagation();
+  openDvp(c.dataset.dvpPos, c.dataset.dvpDef);
+}, true);
+
 // The Injury Report's columns, shared with the Players table on computers.
 function injuryKit(D, week) {
   const owners = new Map((week?.sides || []).flatMap((sd) => sd.players.map((p) => [String(p.id), sd.teamId])));
@@ -7618,7 +7831,7 @@ const DOCK_W = 480;
 function fitDock() {
   const m = $("pl-modal"), root = document.documentElement;
   if (!m.classList.contains("dock") || m.hidden) { root.style.removeProperty("--dock-w"); return; }
-  const wrap = m.querySelector(".pm-usage .table-wrap"), card = m.querySelector(".modal-card");
+  const wrap = m.querySelector(":is(.pm-usage, .pm-dvp) .table-wrap"), card = m.querySelector(".modal-card");
   if (!wrap) { root.style.removeProperty("--dock-w"); return; }
   const cur = card.getBoundingClientRect().width;
   const extra = cur - wrap.clientWidth; // the card's padding and scrollbar around the table
@@ -7720,7 +7933,7 @@ function showModal(html) {
   state.bracketOpen = false; // a new popup replaces the bracket (openBracket sets it back)
   setDock(false);
   dropChatPop();
-  m.querySelector(".modal-card").classList.remove("pm-full", "chat-card");
+  m.querySelector(".modal-card").classList.remove("pm-full", "chat-card", "dvp-card");
   $("pl-modal-body").innerHTML = html;
   m.hidden = false;
   document.body.classList.add("modal-open");
@@ -7752,7 +7965,7 @@ async function openPlayer(id, focusSp, tab, opts = {}) {
   pushCard(id, opts.replace);
   const m = $("pl-modal"), body = $("pl-modal-body");
   dropChatPop();
-  m.querySelector(".modal-card").classList.remove("chat-card");
+  m.querySelector(".modal-card").classList.remove("chat-card", "dvp-card");
   m.querySelector(".modal-card").classList.add("pm-full"); // same size on every tab, so switching tabs doesn't jump
   state.pmNewsSnap = null;
   m.hidden = false;
@@ -7959,7 +8172,7 @@ function renderPlayerModal(d, focusSp, ctx) {
       <button type="button" class="pg-go" data-golive="${esc(lg.id)}" data-side="${side}">Open on the Live tab ›</button>`;
   };
 
-  const tabs = [["overview", lg?.state === "in" ? `<span class="pm-live-dot"></span>Overview` : "Overview"], ["log", "Game log"], ["news", "News"], ["usage", "Usage"], ["depth", "Depth chart"]];
+  const tabs = [["overview", lg?.state === "in" ? `<span class="pm-live-dot"></span>Overview` : "Overview"], ["log", "Game log"], ["news", "News"], ["usage", "Usage"], ...(DVP_POS.includes(pos) ? [["dvp", "Vs defense"]] : []), ["depth", "Depth chart"]];
   if (S.pmTab === "game") S.pmTab = "overview";
   if (!tabs.some(([k]) => k === S.pmTab)) S.pmTab = "overview";
   const tab = S.pmTab;
@@ -8003,6 +8216,8 @@ function renderPlayerModal(d, focusSp, ctx) {
       ${txHistory()}`;
   } else if (tab === "usage") {
     pane = `<div class="pm-usage"></div>`;
+  } else if (tab === "dvp") {
+    pane = `<div class="pm-dvp"></div>`;
   } else if (tab === "log") {
     const cur = String(state.base.season), yr = S.glSeasonFor === String(p.id) && S.glSeason ? S.glSeason : cur;
     const pick = `<label class="gl-season small">Season <select id="gl-season">${[0, 1, 2, 3].map((n) => String(Number(cur) - n)).map((y) => `<option value="${y}" ${y === yr ? "selected" : ""}>${y}</option>`).join("")}</select></label>`;
@@ -8090,6 +8305,25 @@ function renderPlayerModal(d, focusSp, ctx) {
     const draw = () => { if (body.querySelector(".pm-usage") === ue) { renderUsage(ue, draw); fitDock(); } };
     draw();
   }
+  const de = body.querySelector(".pm-dvp");
+  if (de) {
+    // Points allowed to his position: starts on this week's opponent each time a card opens, with his
+    // remaining opponents as chips above the table.
+    if (S.pmDvpFor !== String(p.id)) {
+      S.pmDvpFor = String(p.id);
+      const nfl = state.weekCache?.[state.base.current]?.nfl || state.week?.nfl, sched = nfl?.sched?.[p.proId] || {};
+      const upcoming = [];
+      for (let wk = state.base.current; wk <= state.base.weeks; wk++) {
+        const g = sched[state.base.scoringPeriodFor(wk)];
+        upcoming.push(g ? { wk, opp: PRO[g[0]], home: !!g[1], rank: nfl.oprk?.[p.posId]?.[g[0]]?.[0] } : { wk });
+      }
+      const first = upcoming.find((u) => u.opp);
+      S.pmDvpF = { card: true, pos, def: first?.opp || "ALL", mode: S.pmDvpF?.mode || "league", open: new Set(), sort: { key: "ppg", dir: -1 }, upcoming };
+    }
+    const draw = () => { if (body.querySelector(".pm-dvp") === de) { renderDvp(de, draw, S.pmDvpF); fitDock(); } };
+    state.dvpDraw = draw;
+    draw();
+  }
   body.querySelectorAll("[data-card]").forEach((b) => b.addEventListener("click", (e) => { if (!e.target.closest("[data-cardx]")) openPlayer(b.dataset.card); }));
   body.querySelectorAll("[data-cardx]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); closeCard(b.dataset.cardx); }));
   body.querySelector("[data-compare]")?.addEventListener("click", () => startCompare(String(p.id)));
@@ -8097,7 +8331,7 @@ function renderPlayerModal(d, focusSp, ctx) {
   body.querySelector("#gl-season")?.addEventListener("change", (e) => { S.glSeason = e.target.value; S.glSeasonFor = String(p.id); renderPlayerModal(d, focusSp, ctx); });
   body.querySelectorAll("[data-txmore]").forEach((b) => b.addEventListener("click", () => { const box = body.querySelector(".tx-more"); box.hidden = !box.hidden; b.textContent = box.hidden ? b.dataset.txmore : "Show less ▴"; }));
   if (tab === "log" && focusSp && bySp[focusSp]) body.querySelector(`.pm-pane tr.gl-row[data-sp="${focusSp}"]`)?.scrollIntoView({ block: "center" });
-  if (!ue) fitDock();
+  if (!ue && !de) fitDock();
 }
 
 // ---------- Depth charts (player popup) ----------

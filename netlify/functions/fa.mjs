@@ -28,7 +28,7 @@ export default async (req) => {
     players: {
       filterStatus: { value: ["FREEAGENT", "WAIVERS"] },
       filterSlotIds: { value: [0, 2, 4, 6, 16, 17] },
-      limit: 200,
+      limit: 1500, // every available player (about 900); the most-rostered 200 used to leave out players who score
       sortPercOwned: { sortPriority: 1, sortAsc: false },
       filterRanksForScoringPeriodIds: { value: [sp] },
       filterRanksForRankTypes: { value: ["PPR"] },
