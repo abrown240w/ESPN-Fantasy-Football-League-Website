@@ -6810,11 +6810,13 @@ function renderDvp(el, redraw, f = state.dvpF) {
   }).join("");
 
   // Player card: his remaining opponents as chips (ESPN's rank vs his position), tap one to see that defense.
-  const upcoming = f.upcoming?.length ? `<div class="dvp-next" aria-label="Upcoming opponents">${f.upcoming.map((u) => u.opp
-    ? `<button type="button" data-dvpchip="${u.opp}" class="dvp-chip ${u.opp === f.def ? "active" : ""} ${u.rank ? (u.rank <= 10 ? "tough" : u.rank >= 23 ? "easy" : "") : ""}" title="Week ${u.wk}: ${u.home ? "vs" : "at"} ${esc(NFL_NAMES[u.opp] || u.opp)}${u.rank ? ` · ESPN rank ${ordinal(u.rank)} vs ${pos}s` : ""}"><span>W${u.wk}</span><b>${u.home ? "" : "@"}${esc(u.opp)}</b>${u.rank ? `<i>${ordinal(u.rank)}</i>` : ""}</button>`
+  // The chips' ranks follow the position on screen: ESPN's for his own, this table's (same 1st = toughest scale) for another.
+  const chipRank = (u) => (pos === f.ownPos ? u.rank : T[u.opp]?.rank);
+  const upcoming = f.upcoming?.length ? `<div class="dvp-next" aria-label="Upcoming opponents">${f.upcoming.map((x) => ({ ...x, rank: x.opp ? chipRank(x) : null })).map((u) => u.opp
+    ? `<button type="button" data-dvpchip="${u.opp}" class="dvp-chip ${u.opp === f.def ? "active" : ""} ${u.rank ? (u.rank <= 10 ? "tough" : u.rank >= 23 ? "easy" : "") : ""}" title="Week ${u.wk}: ${u.home ? "vs" : "at"} ${esc(NFL_NAMES[u.opp] || u.opp)}${u.rank ? ` · ${ordinal(u.rank)} vs ${pos}s (1st = toughest)` : ""}"><span>W${u.wk}</span><b>${u.home ? "" : "@"}${esc(u.opp)}</b>${u.rank ? `<i>${ordinal(u.rank)}</i>` : ""}</button>`
     : `<span class="dvp-chip bye"><span>W${u.wk}</span><b>BYE</b></span>`).join("")}</div>` : "";
   const controls = `${upcoming}<div class="filters dvp-filters">
-      ${f.card ? "" : `<div class="seg" id="dvp-pos">`}${f.card ? "" : `${DVP_POS.map((p) => `<button type="button" data-p="${p}" class="${p === pos ? "active" : ""}">${p}</button>`).join("")}</div>`}
+      <div class="seg" id="dvp-pos">${DVP_POS.map((p) => `<button type="button" data-p="${p}" class="${p === pos ? "active" : ""}">${p}</button>`).join("")}</div>
       <select id="dvp-def" aria-label="Defense"><option value="ALL">All defenses</option>${teams.map((t) => `<option value="${t}" ${t === f.def ? "selected" : ""}>vs ${esc(nflNick(t))}</option>`).join("")}</select>
       <select id="dvp-mode" aria-label="Scoring">${DVP_SCORING.map(([k, l]) => `<option value="${k}" ${k === f.mode ? "selected" : ""}>${l}</option>`).join("")}</select>
     </div>`;
@@ -8318,7 +8320,7 @@ function renderPlayerModal(d, focusSp, ctx) {
         upcoming.push(g ? { wk, opp: PRO[g[0]], home: !!g[1], rank: nfl.oprk?.[p.posId]?.[g[0]]?.[0] } : { wk });
       }
       const first = upcoming.find((u) => u.opp);
-      S.pmDvpF = { card: true, pos, def: first?.opp || "ALL", mode: S.pmDvpF?.mode || "league", open: new Set(), sort: { key: "ppg", dir: -1 }, upcoming };
+      S.pmDvpF = { card: true, pos, ownPos: pos, def: first?.opp || "ALL", mode: S.pmDvpF?.mode || "league", open: new Set(), sort: { key: "ppg", dir: -1 }, upcoming };
     }
     const draw = () => { if (body.querySelector(".pm-dvp") === de) { renderDvp(de, draw, S.pmDvpF); fitDock(); } };
     state.dvpDraw = draw;
