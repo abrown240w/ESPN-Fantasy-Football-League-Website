@@ -3004,9 +3004,8 @@ html.po-mode[data-theme="dark"] .er-chip[data-chip="bracket"] .er-chip-t, html.p
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .dvp-chip.tough i { background: rgba(211,47,47,.24); color: #ff9e9e; } :root:not([data-theme="light"]) .dvp-chip.easy i { background: rgba(22,163,74,.22); color: #8fe0a8; } }
 
 /* Live tab: Where to watch and NFL standings buttons */
-.lv-tools { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-.lv-tools .pl-tool { height: 30px; }
-@media (max-width: 640px) { .lv-tools .pt-lbl { display: none; } .lv-tools > .muted { flex-basis: 100%; text-align: right; } }
+.lv-tools { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+@media (max-width: 640px) { .lv-tools .pt-lbl { display: none; } .filters:has(> .lv-tools) { flex-wrap: nowrap; } }
 
 /* Where to watch */
 .wt-note { margin: 0 0 6px; }
@@ -3043,3 +3042,40 @@ html.po-mode[data-theme="dark"] .er-chip[data-chip="bracket"] .er-chip-t, html.p
 .ns-table .pos { color: #15803d; } .ns-table .neg { color: #b3261e; }
 :root[data-theme="dark"] .ns-table .pos { color: #8fe0a8; } :root[data-theme="dark"] .ns-table .neg { color: #ff9e9e; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .ns-table .pos { color: #8fe0a8; } :root:not([data-theme="light"]) .ns-table .neg { color: #ff9e9e; } }
+/* Phones: the bottom tab bar hides while the keyboard is up (see pinTabs) */
+@media (max-width: 999px) { body.kb-open #tabs { display: none; } }
+
+/* Touchdown card: sitting on the top edge of the field above the end zone it was scored in, so nothing drawn on
+   the field (the yellow TOUCHDOWN label, the play) is covered. Sized to the field (cqw = 1% of its width). Shown from the touchdown until the kickoff. */
+.fw-stage { position: relative; container-type: inline-size; }
+.td-card { position: relative; z-index: 3; display: flex; pointer-events: none; padding: 0 8.5%; --ph: clamp(40px, 6.6cqw, 74px); margin-bottom: -3px; }
+.fw-stage:has(.field.narrow) .td-card { --ph: clamp(40px, 11cqw, 62px); }
+.td-card.right { justify-content: flex-end; }
+.tdc-in { display: flex; align-items: center; animation: tdc-in .7s cubic-bezier(.2,.9,.3,1.25) var(--td-ago, 0s) both; }
+.td-card.right .tdc-in { flex-direction: row-reverse; }
+.tdc-photo { position: relative; z-index: 1; flex: none; width: var(--ph); height: var(--ph); border-radius: 50%; background: #fff;
+  box-shadow: 0 0 0 3px var(--tdc), 0 0 0 5px #fff, 0 6px 16px rgba(0,0,0,.4); animation: tdc-glow 1.4s ease-in-out var(--td-ago, 0s) infinite; }
+.td-card.calm .tdc-photo { animation: none; }
+.tdc-photo > img:first-child { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; object-position: 50% 12%; }
+.tdc-photo.logo > img:first-child { object-fit: contain; padding: 14%; box-sizing: border-box; }
+/* Two players (a passing touchdown): the receiver nearest the end zone, the passer beside him, the same size. */
+.tdc-photos { display: flex; align-items: center; flex: none; }
+.td-card.right .tdc-photos { flex-direction: row-reverse; }
+.tdc-photos .tdc-qb { z-index: 0; }
+.td-card.left .tdc-photos .tdc-qb { margin-left: calc(var(--ph) * -.14); } .td-card.right .tdc-photos .tdc-qb { margin-right: calc(var(--ph) * -.14); }
+.tdc-p { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; max-width: 100%; }
+.td-card.right .tdc-p { flex-direction: row-reverse; }
+.tdc-p b { overflow: hidden; text-overflow: ellipsis; }
+.tdc-p em { font-style: normal; font-weight: 800; color: #6ee7a0; font-variant-numeric: tabular-nums; font-size: clamp(.7rem, 1.55cqw, .88rem); }
+.tdc-p i { align-self: center; }
+.tdc-plate { display: grid; gap: 1px; padding: 4px 12px 5px; background: rgba(10,16,28,.9); color: #fff; line-height: 1.15; box-shadow: 0 3px 10px rgba(0,0,0,.3); max-width: 46cqw; }
+.td-card.left .tdc-plate { margin-left: calc(var(--ph) * -.16); padding-left: calc(var(--ph) * .16 + 10px); border-radius: 0 9px 9px 0; border-right: 3px solid var(--tdc); text-align: left; justify-items: start; }
+.td-card.right .tdc-plate { margin-right: calc(var(--ph) * -.16); padding-right: calc(var(--ph) * .16 + 10px); border-radius: 9px 0 0 9px; border-left: 3px solid var(--tdc); text-align: right; justify-items: end; }
+.tdc-plate b { font-size: clamp(.74rem, 1.7cqw, .95rem); letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tdc-plate span { font-size: clamp(.58rem, 1.15cqw, .7rem); color: #ffe08a; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.tdc-plate i { display: inline-flex; align-items: center; gap: 4px; font-style: normal; font-size: clamp(.58rem, 1.1cqw, .68rem); font-weight: 700; color: #cfd8e3; }
+.tdc-plate i .logo { width: 13px; height: 13px; }
+@keyframes tdc-in { 0% { opacity: 0; transform: translateY(10px) scale(.3); } 65% { opacity: 1; transform: scale(1.07); } 100% { opacity: 1; transform: none; } }
+@keyframes tdc-glow { 0%, 100% { box-shadow: 0 0 0 3px var(--tdc), 0 0 0 5px #fff, 0 6px 16px rgba(0,0,0,.4); } 50% { box-shadow: 0 0 0 3px var(--tdc), 0 0 0 5px #fff, 0 0 22px 7px var(--tdc); } }
+@media (prefers-reduced-motion: reduce) { .tdc-in, .tdc-photo { animation: none; } }
+.fw-stage:has(.field.narrow) .tdc-plate { max-width: 72cqw; }

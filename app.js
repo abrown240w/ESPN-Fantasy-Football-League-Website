@@ -91,7 +91,7 @@ const state = {
   activity: null,
   txFilter: { team: "ALL", kind: "all" },
   live: null,
-  liveFilter: { show: "rostered", team: "ALL" },
+  liveFilter: { show: "rostered" },
   livePrev: {},
   liveBumps: {},
   liveTimer: null,
@@ -592,7 +592,7 @@ async function fetchScoreboard(sp) {
   const q = new URLSearchParams({ scoringPeriodId: sp, scoreboard: "1" });
   if (state.leagueId) q.set("leagueId", state.leagueId);
   if (state.season) q.set("season", state.season);
-  const res = await fetch(`/api/live?${q}`);
+  const res = await fetch(`/api/live?${q}`, { signal: AbortSignal.timeout?.(20000) });
   if (!res.ok) throw new Error(`Scoreboard request failed (${res.status})`);
   return res.json();
 }
@@ -758,11 +758,41 @@ function placeTabs() {
 }
 placeTabs();
 PHONE_BAR.addEventListener?.("change", placeTabs);
-// Back from the background: nudge the bar so the browser re-pins it to the bottom.
-const repinTabs = () => { const t = $("tabs"); if (!t || !PHONE_BAR.matches) return; t.style.transform = "translateZ(0)"; requestAnimationFrame(() => { t.style.transform = ""; }); };
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") repinTabs(); });
-addEventListener("pageshow", repinTabs);
-window.visualViewport?.addEventListener("resize", repinTabs);
+// Phones: keep the bar on the bottom edge of what's actually on screen. A fixed bar is pinned to the page's
+// layout viewport, and iPhone (the home-screen app especially) can leave that out of line with the visible
+// area: after the keyboard closes, after coming back from another app, or after the toolbar resizes. Measure
+// the gap between the two (visualViewport) and shift the bar by it. While typing, the bar is hidden instead
+// of riding on top of the keyboard.
+const typing = () => !!document.activeElement?.matches?.("input:not([type=checkbox]):not([type=radio]):not([type=button]), textarea, select, [contenteditable]");
+let pinQueued = false;
+function pinTabs() {
+  pinQueued = false;
+  const t = $("tabs"), vv = window.visualViewport;
+  if (!t) return;
+  if (!PHONE_BAR.matches || !vv || Math.abs(vv.scale - 1) > 0.01) { t.style.transform = ""; document.body.classList.remove("kb-open"); return; }
+  const kb = typing() && innerHeight - vv.height > 120;
+  document.body.classList.toggle("kb-open", kb);
+  if (kb) return;
+  const gap = Math.round(innerHeight - vv.height - vv.offsetTop); // > 0: the bar sits below the visible bottom; < 0: floating above it
+  t.style.transform = Math.abs(gap) > 1 ? `translateY(${-gap}px)` : "";
+}
+const queuePin = () => { if (!pinQueued) { pinQueued = true; requestAnimationFrame(pinTabs); } };
+window.visualViewport?.addEventListener("resize", queuePin);
+window.visualViewport?.addEventListener("scroll", queuePin);
+addEventListener("scroll", queuePin, { passive: true });
+addEventListener("resize", queuePin);
+addEventListener("orientationchange", () => setTimeout(pinTabs, 300));
+addEventListener("pageshow", queuePin);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { queuePin(); setTimeout(pinTabs, 400); } });
+document.addEventListener("focusin", queuePin);
+// Keyboard closed: iPhone can leave the page shifted until the next scroll, so nudge the scroll position (no
+// visible move) to make it settle, then re-measure once its animation has finished.
+document.addEventListener("focusout", () => setTimeout(() => {
+  if (typing()) return;
+  if (PHONE_BAR.matches) scrollTo(scrollX, scrollY);
+  pinTabs();
+  setTimeout(pinTabs, 350);
+}, 60));
 
 // ---------- Matchups ----------
 function renderMatchups() {
@@ -3461,7 +3491,144 @@ function textSpot(text, re, home, away) {
 // ---------- On-field graphic for live games ----------
 // ESPN yard lines run 0 (home team's goal line) to 100 (away team's goal line). The away end zone
 // is drawn on the left and the home end zone on the right, matching the scoreboard above it.
+// ---------- Keep the field's labels on the field ----------
+// Labels ("TOUCHDOWN · J. Smith-Njigba · 3 yds") are placed from an estimate of how wide the text is; phones'
+// own fonts (an iPhone's especially) can run wider, pushing a label past the edge. Once a field is on screen,
+// each label is measured, slid back inside if it overhangs, and squeezed to fit if it's wider than the field.
+function fitFieldTags(scope = document) {
+  for (const svg of scope.querySelectorAll("svg.field")) {
+    const vb = svg.viewBox?.baseVal;
+    if (!vb?.width || !svg.getBoundingClientRect().width) continue; // not on screen (a closed game card)
+    const M = 6, max = vb.width - 2 * M;
+    for (const el of svg.querySelectorAll("text.lp-yds")) {
+      if (el.dataset.fit) continue;
+      let b;
+      try { b = el.getBBox(); } catch { continue; }
+      if (!b.width) continue;
+      el.dataset.fit = "1";
+      if (b.width > max) {
+        el.setAttribute("textLength", String(max));
+        el.setAttribute("lengthAdjust", "spacingAndGlyphs");
+        el.setAttribute("x", String(vb.x + vb.width / 2));
+        continue;
+      }
+      const x = Number(el.getAttribute("x")) || 0;
+      const shift = b.x < vb.x + M ? vb.x + M - b.x : b.x + b.width > vb.x + vb.width - M ? vb.x + vb.width - M - (b.x + b.width) : 0;
+      if (shift) el.setAttribute("x", (x + shift).toFixed(1));
+      if (b.y < vb.y + 1) el.setAttribute("y", String(Number(el.getAttribute("y")) + (vb.y + 1 - b.y)));
+    }
+  }
+}
+{
+  // Fields are drawn into the Live and Matchup screens and the player card; fit them after each redraw, and
+  // after a tap (a game card opening shows a field that was hidden).
+  let raf = 0;
+  const go = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; fitFieldTags(); }); };
+  const mo = new MutationObserver(go);
+  for (const id of ["view-live", "view-matchups", "pl-modal-body"]) { const el = document.getElementById(id); if (el) mo.observe(el, { childList: true, subtree: true }); }
+  document.addEventListener("click", () => setTimeout(go, 60), true);
+  addEventListener("resize", go);
+}
+
+// ---------- Touchdown card: the scorer's photo over the field ----------
+// While the touchdown celebration runs, a card springs up beside the end zone it was scored in: the scorer's
+// headshot in a ring of his team's color, his name and the play ("12-yd TD run"), the fantasy team he's on,
+// and on a passing touchdown the quarterback's photo tucked into the corner. Names come from ESPN's play text
+// ("M.Rudolph pass short right to J.Warren for 20 yards, TOUCHDOWN") and are matched to this week's players.
+const TD_NAME = "([A-Z][a-z]{0,2}\\.\\s?(?:St\\.\\s?)?[A-Z][\\w'.-]+)";
+function tdPeople(text) {
+  const t = String(text || "").replace(/\([^)]*\)\s*/g, ""); // drop "(Shotgun)", "(J.Bates kick)"
+  const pass = new RegExp(`${TD_NAME} pass\\b[^.]*?\\bto ${TD_NAME}`).exec(t);
+  if (pass) return { scorer: pass[2], passer: pass[1] };
+  const ret = new RegExp(`(?:intercepted|recovered|returned)[^.]*?\\bby ${TD_NAME}`, "i").exec(t)
+    || new RegExp(`${TD_NAME} (?:\\d+ yds? )?(?:interception|fumble|punt|kickoff|kick) return`, "i").exec(t);
+  if (ret) return { scorer: ret[1], passer: null, ret: true };
+  const run = new RegExp(TD_NAME).exec(t);
+  return { scorer: run?.[1] || null, passer: null };
+}
+// "J.Warren" → this week's player on one of the two teams (first initial and last name).
+function tdMatch(abbr, proIds) {
+  if (!abbr) return null;
+  const m = /^([A-Z])[a-z]{0,2}\.\s?(.+)$/.exec(abbr.trim());
+  if (!m) return null;
+  const norm = (s) => s.toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, "").replace(/[^a-z]/g, "");
+  const last = norm(m[2]);
+  const pool = [...(state.live?.players || []), ...(state.week?.sides || []).flatMap((s) => s.players.map((p) => ({ ...p, teamId: s.teamId })))];
+  return pool.find((p) => proIds.includes(p.proId) && p.posId !== 16 && p.name && p.name[0] === m[1] && norm(p.name.split(" ").slice(1).join(" ")) === last) || null;
+}
+// Which touchdown (if any) a game's card shows: from the touchdown until a kickoff is logged. The extra point
+// or two-point try, timeouts, TV breaks, reviews, penalties on the try and the end of a quarter or half keep it;
+// a kickoff (or, if a refresh missed the kickoff, the next drive's first play) clears it.
+const TD_KEEP = /extra point|two-point|2-pt|conversion|timeout|two-minute|end (of )?(quarter|half|period|regulation)|halftime|penalty|review|challenge|official|injury/i;
+function tdCardFor(g, shown, tdHeld) {
+  const cards = (state.tdCards ||= {}), done = (state.tdCardsDone ||= {});
+  const cur = g.field?.lastPlay;
+  // The newest play ends it (even while the field is still holding the touchdown on screen).
+  if (cur && !isTdPlay(cur, g.lastPlay)) {
+    const t = `${cur.type || ""} ${g.lastPlay || ""}`;
+    if (/kick ?off/i.test(t) || !(TD_KEEP.test(t) || playKind(cur.type, g.lastPlay) === "stoppage")) {
+      if (cards[g.id]) done[g.id] = cards[g.id].text;
+      if (tdHeld) done[g.id] = shown.text;
+      delete cards[g.id];
+      return null;
+    }
+  }
+  if (tdHeld && done[g.id] !== shown.text && cards[g.id]?.text !== shown.text) cards[g.id] = { lp: shown.lp, text: shown.text, at: tdHeld.at };
+  return cards[g.id] || null;
+}
+// Fantasy points a player got from the touchdown play itself, under this league's scoring: yards, the TD, a
+// catch, and the long-TD bonuses ESPN pays (40+ and 50+ both count on a 50-yard score).
+function tdPlayPts(role, yds, slotId) {
+  const items = state.base.raw?.settings?.scoringSettings?.scoringItems || [];
+  const pt = (id) => { const it = items.find((i) => i.statId === id); return it ? it.pointsOverrides?.[slotId] ?? it.points : 0; };
+  const y = yds || 0, long = (a, b) => (y >= 40 ? pt(a) : 0) + (y >= 50 ? pt(b) : 0);
+  const v = role === "pass" ? y * pt(3) + pt(4) + long(15, 16)
+    : role === "rec" ? y * pt(42) + pt(43) + pt(53) + long(45, 46)
+    : role === "rush" ? y * pt(24) + pt(25) + long(35, 36) : null;
+  return v == null ? null : Math.round(v * 100) / 100;
+}
+function tdCard(g, shown, tdEz, tdAgo, home, away) {
+  const lp = shown.lp, who = tdPeople(shown.text);
+  const ids = [home.proId, away.proId];
+  const scorer = tdMatch(who.scorer, ids), passer0 = who.passer ? tdMatch(who.passer, ids) : null;
+  const passer = passer0 && passer0.id !== scorer?.id ? passer0 : null;
+  // The scoring team: the scorer's; otherwise the team attacking that end zone (the right one is the home goal line).
+  const scoringPro = scorer?.proId ?? (tdEz === "h" ? away.proId : home.proId);
+  const side = scoringPro === home.proId ? home : away;
+  const color = side.color || "#16a34a";
+  const yds = lp.yards != null && lp.yards > 0 ? Math.round(lp.yards) : lp.start != null && lp.end != null ? Math.round(Math.abs(lp.end - lp.start)) : null;
+  const isRet = who.ret || /return|interception|fumble/i.test(lp.type || "");
+  const isPass = !isRet && (!!who.passer || /pass/i.test(lp.type || ""));
+  const playTxt = `${yds && !isRet ? `${yds}-yd ` : ""}${isRet ? "return TD" : isPass ? "TD pass" : "TD run"}`;
+  const photo = (p, w) => (p ? `https://a.espncdn.com/combiner/i?img=/i/headshots/nfl/players/full/${p.id}.png&w=${w}&h=${Math.round(w * 0.73)}&cb=1`
+    : `https://a.espncdn.com/combiner/i?img=/i/teamlogos/nfl/500/${(PRO[side.proId] || "").toLowerCase()}.png&w=${w}&h=${w}&cb=1`);
+  const logoSrc = photo(null, 160);
+  // One line per player: name, the points this play gave him, and the fantasy team he's on.
+  const line = (p, fallback, role) => {
+    const nm = p ? shortName(p.name) : fallback;
+    const pts = p && !isRet ? tdPlayPts(role, yds, p.slotId) : null;
+    const owner = p?.teamId ? team(p.teamId) : null;
+    return `<div class="tdc-p"><b>${esc(nm)}</b>${pts != null ? `<em>+${f1(pts)}</em>` : ""}${owner ? `<i>${logoImg(owner, 14)}${esc(owner.abbrev)}</i>` : ""}</div>`;
+  };
+  const scorerName = who.scorer ? who.scorer.replace(".", ". ") : `${side.abbr} touchdown`;
+  return `<div class="td-card ${tdEz === "h" ? "right" : "left"} ${tdAgo > TD_CELEBRATE_MS ? "calm" : ""}" style="--tdc:${esc(color)};--td-ago:${-tdAgo}ms" aria-hidden="true"><div class="tdc-in">
+      <div class="tdc-photos">
+        <div class="tdc-photo ${scorer ? "" : "logo"}"><img src="${scorer ? photo(scorer, 240) : logoSrc}" alt="" data-logo="${logoSrc}"></div>
+        ${passer ? `<div class="tdc-photo tdc-qb"><img src="${photo(passer, 240)}" alt="" data-logo="${logoSrc}"></div>` : ""}
+      </div>
+      <div class="tdc-plate">${line(scorer, scorerName, isPass ? "rec" : "rush")}${passer ? line(passer, "", "pass") : ""}<span>${esc(playTxt)}</span></div>
+    </div></div>`;
+}
+// A headshot that won't load: the team logo instead (the quarterback's corner photo is just dropped).
+document.addEventListener("error", (e) => {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement) || !img.closest?.(".td-card")) return;
+  if (img.dataset.logo && img.src !== img.dataset.logo) { img.parentNode.classList.add("logo"); img.src = img.dataset.logo; }
+}, true);
 function fieldGraphic(g) {
+  try { return fieldGraphicRaw(g); } catch (e) { console.error("Field graphic failed", g?.id, e); return ""; }
+}
+function fieldGraphicRaw(g) {
   const f = g.field;
   if (!f) return "";
   const { home, away } = g;
@@ -3696,12 +3863,17 @@ function fieldGraphic(g) {
   };
   const arrowWord = dir > 0 ? "←" : dir < 0 ? "→" : "";
   const label = `${poss ? `${poss.abbr} ball ` : ""}${g.downDistance || ""}`.trim();
-  return `<div class="field-wrap">
+  let card = "";
+  try {
+    const tc = tdCardFor(g, shown, tdHeld);
+    if (tc) card = tdCard(g, tc, tc.lp.end <= 50 ? "h" : "a", Date.now() - tc.at, home, away);
+  } catch (e) { console.error("Touchdown card failed", e); }
+  return `<div class="field-wrap ${card ? "has-td-card" : ""}">
     ${band ? `<div class="fw-band" style="background:${esc(band.color)}">${esc(band.text)}</div>` : ""}
-    <svg class="field ${narrow ? "narrow" : ""} ${tdShown ? "is-td" : ""}" ${tdShown ? `style="--td-ago:${-tdAgo}ms"` : ""} viewBox="0 0 ${W} ${VH}" role="img" aria-label="${esc(tdShown ? "Touchdown" : label || "Field position")}">
+    <div class="fw-stage">${card}<svg class="field ${narrow ? "narrow" : ""} ${tdShown ? "is-td" : ""}" ${tdShown ? `style="--td-ago:${-tdAgo}ms"` : ""} viewBox="0 0 ${W} ${VH}" role="img" aria-label="${esc(tdShown ? "Touchdown" : label || "Field position")}">
       <defs>${[["arrow", "#fff"], ["arrowy", "#fdd835"], ["arrowr", "#ef5350"], ["arrowg", "#ffc928"]].map(([id, fill]) => `<marker id="${id}-${esc(g.id)}" viewBox="-1 -1 12 12" refX="6" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="${fill}" stroke="rgba(0,0,0,.6)" stroke-width="1.2" stroke-linejoin="round"/></marker>`).join("")}</defs>
       ${parts.slice(0, playFrom).join("")}<g class="play">${parts.slice(playFrom).map(underlay).join("")}</g>
-    </svg>
+    </svg></div>
     <div class="field-caption">${poss ? `<strong>${esc(poss.abbr)}</strong> ball ${arrowWord} · ` : ""}${esc(g.downDistance || f.possText || "")}${f.driveDesc ? ` <span class="muted">· Drive: ${esc(f.driveDesc)}</span>` : ""}</div>
   </div>`;
 }
@@ -3719,9 +3891,10 @@ async function fetchLive() {
   const q = new URLSearchParams({ scoringPeriodId: sp });
   if (state.leagueId) q.set("leagueId", state.leagueId);
   if (state.season) q.set("season", state.season);
+  if (state.liveFresh) { q.set("fresh", String(Date.now())); state.liveFresh = false; } // past the shared cache, once
   let res, body;
   try {
-    res = await fetch(`/api/live?${q}`);
+    res = await fetch(`/api/live?${q}`, { signal: AbortSignal.timeout?.(20000) });
     body = await res.json();
   } catch {
     throw new ApiError("no_function", "Couldn't reach the live games function. Make sure netlify/functions/live.mjs is uploaded.");
@@ -3731,8 +3904,12 @@ async function fetchLive() {
 }
 
 // Refresh live data, note which players just scored, and schedule the next refresh.
+// Nothing here may stop the loop: a request that hangs is cut off (fetchLive's time limit), a redraw that
+// throws is caught, and the next refresh is always scheduled. A watchdog below restarts it if it stalls anyway.
 async function refreshLive() {
   clearTimeout(state.liveTimer);
+  if (state.liveBusy && Date.now() - state.liveBusy < 30000) return; // one at a time
+  state.liveBusy = Date.now();
   try {
     const base = state.base;
     const data = await fetchLive();
@@ -3749,6 +3926,17 @@ async function refreshLive() {
       if (p.pts != null && prev[p.id] != null && p.pts !== prev[p.id]) state.liveBumps[p.id] = p.pts - prev[p.id];
       prev[p.id] = p.pts;
     }
+    // Points moved for a player whose game still shows the same last play: ESPN's scoreboard hasn't caught up
+    // with the fantasy points yet. Check again in 8 seconds (past the shared cache) rather than waiting for the
+    // next regular refresh; at most once every 30 seconds.
+    if (old && Object.keys(state.liveBumps).length && Date.now() - (state.liveQuickAt || 0) > 30000) {
+      const proOf = new Map(data.players.map((p) => [String(p.id), p.proId]));
+      const lagging = Object.keys(state.liveBumps).some((id) => {
+        const pro = proOf.get(id), gNew = data.games.find((x) => x.home.proId === pro || x.away.proId === pro), gOld = gNew && old.games.find((x) => x.id === gNew.id);
+        return gNew && gOld && gNew.state === "in" && gNew.lastPlay === gOld.lastPlay && gNew.home.score === gOld.home.score && gNew.away.score === gOld.away.score;
+      });
+      if (lagging) { state.liveQuickAt = Date.now(); state.liveQuick = true; }
+    }
     state.live = data;
     state.liveSame = same;
     paintLiveDot();
@@ -3756,14 +3944,26 @@ async function refreshLive() {
     if (!state.live || state.live.error) state.live = { error: e.message };
     state.liveSame = false;
   }
-  if (state.tab === "live" && !state.liveSame) keepState($("view-live"), renderLive);
+  state.liveBusy = 0;
+  state.liveAt = Date.now();
+  try { if (state.tab === "live" && !state.liveSame) keepState($("view-live"), renderLive); }
+  catch (e) { console.error("Live tab redraw failed", e); }
   // While games are on, keep polling from any tab so scoring alerts still pop up.
   const anyLive = state.live?.games?.some((g) => g.state === "in") && isCurrentSp(state.live.sp);
+  const quick = state.liveQuick;
+  state.liveQuick = false;
+  if (quick) state.liveFresh = true;
   state.liveTimer = setTimeout(() => {
     if (document.visibilityState === "visible" && (state.tab === "live" || anyLive)) refreshLive();
     else state.liveStale = true;
-  }, anyLive ? LIVE_POLL_MS : IDLE_POLL_MS);
+  }, quick ? 8000 : anyLive ? LIVE_POLL_MS : IDLE_POLL_MS);
 }
+// Watchdog: while games are on and the page is in view, a refresh overdue by a minute or more is restarted.
+setInterval(() => {
+  if (document.visibilityState !== "visible" || !state.liveAt || !state.live?.games?.some((g) => g.state === "in")) return;
+  if (state.tab !== "live" && !isCurrentSp(state.live.sp)) return;
+  if (Date.now() - state.liveAt > LIVE_POLL_MS + 60000) { state.liveBusy = 0; refreshLive(); }
+}, 20000);
 
 // ---------- Touchdown flash (Matchup, Live and Multiview) ----------
 // When a player's touchdown count goes up between two live refreshes, his row flashes green with
@@ -4012,13 +4212,12 @@ function renderLive() {
   const teamList = (proId, g) => {
     let list = byPro[proId] || [];
     if (f.show === "rostered") list = list.filter((p) => p.teamId);
-    if (f.team !== "ALL") list = list.filter((p) => String(p.teamId) === String(f.team));
     return [...list].sort((a, b) => (g.state === "pre" ? b.proj - a.proj : (b.pts ?? 0) - (a.pts ?? 0) || b.proj - a.proj));
   };
   // Both teams side by side: away on the left (matching the scoreboard and field), home on the right.
   const playerRows = (g) => {
     const left = teamList(g.away.proId, g), right = teamList(g.home.proId, g);
-    if (!left.length && !right.length) return `<p class="muted small lv-none">No ${f.show === "rostered" ? "rostered " : ""}players${f.team !== "ALL" ? " for this team" : ""} in this game.</p>`;
+    if (!left.length && !right.length) return `<p class="muted small lv-none">No ${f.show === "rostered" ? "rostered " : ""}players in this game.</p>`;
     const rows = Array.from({ length: Math.max(left.length, right.length) }, (_, i) =>
       `<div class="mx-row lv-row">${side(left[i], g, false)}<div class="mx-slot"></div>${side(right[i], g, true)}</div>`);
     return `<div class="mx-row lv-head"><div>${esc(g.away.name || g.away.abbr)}</div><div class="mx-slot"></div><div class="right">@ ${esc(g.home.name || g.home.abbr)}</div></div>
@@ -4075,8 +4274,6 @@ function renderLive() {
     </div>`;
   };
 
-  const teamOpts = Object.values(state.base.teams).sort((a, b) => a.name.localeCompare(b.name))
-    .map((t) => `<option value="${t.id}" ${String(f.team) === String(t.id) ? "selected" : ""}>${esc(t.name)}</option>`).join("");
   // Desktop list: each game as the same condensed score header used on phones.
   const gameTile = (g) => {
     const status = g.state === "in" ? `<span class="badge live">LIVE</span> <strong>${esc(g.detail)}</strong>`
@@ -4089,11 +4286,10 @@ function renderLive() {
   const selGame = games.find((g) => g.id === state.liveSel);
   const summary = [counts.in && `${counts.in} live`, counts.pre && `${counts.pre} upcoming`, counts.post && `${counts.post} final`].filter(Boolean).join(" · ");
 
-  el.innerHTML = `<div class="section-head"><h2>NFL week ${L.sp} ${counts.in ? `<span class="badge live">LIVE</span>` : ""}</h2>
-      <span class="lv-tools"><button type="button" class="pl-tool" id="lv-watch" title="Where to watch this week's games">${ic("tv")}<span class="pt-lbl"> Where to watch</span></button><button type="button" class="pl-tool" id="lv-nflst" title="NFL division and conference standings">${ic("list-numbers")}<span class="pt-lbl"> NFL standings</span></button></span></div>
+  el.innerHTML = `<div class="section-head"><h2>NFL week ${L.sp} ${counts.in ? `<span class="badge live">LIVE</span>` : ""}</h2></div>
     <div class="filters">
       <div class="seg" id="lv-show"><button data-s="rostered" class="${f.show === "rostered" ? "active" : ""}">Rostered players</button><button data-s="all" class="${f.show === "all" ? "active" : ""}">All players</button></div>
-      <select id="lv-team" aria-label="Fantasy team"><option value="ALL">All fantasy teams</option>${teamOpts}</select>
+      <span class="lv-tools"><button type="button" class="pl-tool" id="lv-watch" title="Where to watch this week's games">${ic("tv")}<span class="pt-lbl"> Where to watch</span></button><button type="button" class="pl-tool" id="lv-nflst" title="NFL division and conference standings">${ic("list-numbers")}<span class="pt-lbl"> NFL standings</span></button></span>
     </div>
     ${L.byes?.length ? `<p class="muted small">On bye: ${L.byes.map(esc).join(", ")}</p>` : ""}
     ${!games.length ? `<p class="muted">No NFL games found for this week.</p>`
@@ -4102,7 +4298,6 @@ function renderLive() {
   $("lv-show").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { f.show = b.dataset.s; renderLive(); }));
   $("lv-watch").addEventListener("click", openWatch);
   $("lv-nflst").addEventListener("click", openNflStandings);
-  $("lv-team").addEventListener("change", (e) => { f.team = e.target.value; renderLive(); });
   // Desktop: pick a game from the list.
   el.querySelectorAll("[data-gsel]").forEach((b) => b.addEventListener("click", () => {
     if (state.liveSel === b.dataset.gsel) return;
@@ -8649,7 +8844,7 @@ async function switchLeague(leagueId, season) {
     live: null, livePrev: {}, liveBumps: {}, openMatchup: null,
     values: null, usage: null, weather: null, ta: null, rostersLoading: false, playerCache: null, fa: null, rosterTeam: null,
   });
-  state.players.team = state.txFilter.team = state.liveFilter.team = "ALL";
+  state.players.team = state.txFilter.team = "ALL";
   state.historySel = "all";
   await loadLeague();
   setUrl();
@@ -8833,7 +9028,7 @@ function resetTab(tab) {
   } else if (tab === "matchups") {
     state.openMatchup = null; // back to your own game
   } else if (tab === "live") {
-    state.liveFilter = { show: "rostered", team: "ALL" };
+    state.liveFilter = { show: "rostered" };
   } else if (tab === "injuries") {
     state.injF = null;
   } else if (tab === "transactions") {

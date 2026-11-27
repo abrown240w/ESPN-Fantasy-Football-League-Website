@@ -26,7 +26,9 @@ const SITE_UA = "brownleague.netlify.app (private fantasy league site)";
 async function getJson(url, { fantasy = false, headers = {} } = {}) {
   const h = { accept: "application/json", "user-agent": fantasy ? "Mozilla/5.0 (fantasy-dashboard)" : SITE_UA, ...headers };
   if (fantasy && process.env.ESPN_S2 && process.env.SWID) h.cookie = `espn_s2=${process.env.ESPN_S2}; SWID=${process.env.SWID}`;
-  const res = await fetch(url, { headers: h });
+  // A time limit, so one slow ESPN answer (a game's play-by-play right after a score, say) can't hold up the
+  // whole response; a game whose play-by-play times out just keeps the scoreboard's own last play.
+  const res = await fetch(url, { headers: h, signal: AbortSignal.timeout(7000) });
   if (!res.ok) throw new Error(`${url} returned ${res.status}`);
   return res.json();
 }
@@ -54,6 +56,17 @@ export function pickLastPlay(summary) {
     endTeamId: p.end?.team?.id ? Number(p.end.team.id) : null, down: p.start?.down ?? null,
     drive: dr.current?.description || "",
     timeout: after ? String(after.text || "").trim() : "",
+    // The play-by-play's newest entry (stoppages included) and the ids before it, to tell whether it's ahead
+    // of the scoreboard: the score after it, the clock, and where the ball is now.
+    ids: plays.slice(-40).map((q) => String(q.id)),
+    latest: (() => {
+      const q = plays[plays.length - 1];
+      if (!q) return null;
+      const e = q.end || {};
+      return { id: String(q.id), home: q.homeScore ?? null, away: q.awayScore ?? null, period: q.period?.number ?? null, clock: q.clock?.displayValue || "",
+        yardLine: e.yardLine ?? null, down: e.down ?? null, distance: e.distance ?? null, ytg: e.yardsToEndzone ?? null,
+        ddText: e.downDistanceText || e.shortDownDistanceText || "", possText: e.possessionText || "", team: e.team?.id ? Number(e.team.id) : null };
+    })(),
   };
 }
 async function realLastPlay(eventId) {
@@ -123,6 +136,7 @@ export default async (req) => {
         detail: e.status?.type?.shortDetail || "",
         broadcast: comp.broadcast || "",
         possession: sit.possession ? Number(sit.possession) : null,
+        sbPlayId: sit.lastPlay?.id ? String(sit.lastPlay.id) : null,
         downDistance: sit.downDistanceText || sit.shortDownDistanceText || "",
         redZone: !!sit.isRedZone,
         lastPlay: sit.lastPlay?.text || "",
@@ -136,6 +150,25 @@ export default async (req) => {
       try {
         const rp = await realLastPlay(g.id), cur = g.field?.lastPlay;
         if (!rp) return;
+        // ESPN's fantasy points (and its play-by-play) usually move before its scoreboard does. If the play-by-play
+        // already has plays after the scoreboard's last one, use its state, so the field, the down and distance,
+        // the score and the clock change together with the points.
+        const L = rp.latest, at = g.sbPlayId ? rp.ids.indexOf(g.sbPlayId) : -1;
+        const ahead = L && L.id !== g.sbPlayId && (g.sbPlayId ? at >= 0 && at < rp.ids.length - 1 : true);
+        if (ahead) {
+          if (Number.isFinite(L.home) && Number.isFinite(L.away)) { g.home.score = L.home; g.away.score = L.away; }
+          if (L.clock && L.period) g.detail = `${L.clock} - ${["1st", "2nd", "3rd", "4th"][L.period - 1] || "OT"}`;
+          const stop = /^END (QUARTER|GAME)|^Timeout|Two-Minute/i.test(rp.text || "");
+          if (L.team && !stop) g.possession = L.team;
+          g.downDistance = L.ddText || "";
+          g.redZone = L.ytg != null && L.ytg > 0 && L.ytg <= 20;
+          g.field = { ...(g.field || {}), yardLine: L.yardLine ?? g.field?.yardLine ?? null, possText: L.possText || "", down: L.down ?? null, distance: L.distance ?? null,
+            driveDesc: rp.drive || g.field?.driveDesc || "", driveStart: null };
+          g.lastPlay = rp.text;
+          g.field.lastPlay = { type: rp.type, start: rp.start, end: rp.end, yards: rp.yards, teamId: rp.teamId, scoring: rp.scoring, endTeamId: rp.endTeamId, down: rp.down };
+          if (rp.timeout) g.field.timeout = rp.timeout;
+          return;
+        }
         // The scoreboard's own "last play" may itself be the break.
         const tNow = BREAK_TEXT.test(g.lastPlay || "") ? g.lastPlay : rp.timeout;
         if (tNow && g.field) g.field.timeout = tNow;
@@ -148,6 +181,7 @@ export default async (req) => {
           : { yardLine: rp.end, possText: rp.endText, down: null, distance: null, lastPlay, driveStart: null, driveDesc: rp.drive, timeout: tNow || "" };
       } catch { /* keep the scoreboard's own last play */ }
     }));
+    for (const g of games) delete g.sbPlayId;
     const proIds = games.flatMap((g) => [g.home.proId, g.away.proId]).filter(Boolean);
     const byes = (board.week?.teamsOnBye || []).map((t) => t.abbreviation);
 
