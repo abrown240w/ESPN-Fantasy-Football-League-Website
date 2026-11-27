@@ -3079,3 +3079,13 @@ html.po-mode[data-theme="dark"] .er-chip[data-chip="bracket"] .er-chip-t, html.p
 @keyframes tdc-glow { 0%, 100% { box-shadow: 0 0 0 3px var(--tdc), 0 0 0 5px #fff, 0 6px 16px rgba(0,0,0,.4); } 50% { box-shadow: 0 0 0 3px var(--tdc), 0 0 0 5px #fff, 0 0 22px 7px var(--tdc); } }
 @media (prefers-reduced-motion: reduce) { .tdc-in, .tdc-photo { animation: none; } }
 .fw-stage:has(.field.narrow) .tdc-plate { max-width: 72cqw; }
+
+/* Phones: the page stays put and the content scrolls inside <body> (see SHELL in app.js), so the bottom tab bar
+   can't be shifted off the bottom edge while scrolling. */
+html.shell { height: 100%; overflow: hidden; }
+html.shell body { height: 100%; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
+html.shell body.modal-open { overflow: hidden; }
+
+/* Roster: an open starting spot (FLEX with nobody in it) */
+.er-row.open-slot .er-empty-hs { --s: 40px; background: transparent; border: 2px dashed var(--axis); box-sizing: border-box; }
+.er-row.open-slot .er-name { font-weight: 500; font-style: italic; }

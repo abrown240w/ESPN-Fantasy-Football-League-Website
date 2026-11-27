@@ -514,22 +514,22 @@ function sortableTable(cols, rows, sortState, onSort, opts = {}) {
   const more = cut ? `<tr class="tbl-more"><td colspan="${cols.length}"><button type="button" class="link-btn" data-more>Show ${Math.min(opts.step || cut, sorted.length - cut)} more <span class="muted">(${cut} of ${sorted.length} shown)</span></button></td></tr>` : "";
   wrap.innerHTML = `<table class="data ${opts.tableClass || ""}"><thead><tr>${head}</tr></thead><tbody>${body}${more}</tbody></table>`;
   wrap.querySelector("[data-more]")?.addEventListener("click", () => {
-    const holder = wrap.parentElement, left = wrap.scrollLeft, top = wrap.scrollTop, y = scrollY;
+    const holder = wrap.parentElement, left = wrap.scrollLeft, top = wrap.scrollTop, y = pageY();
     opts.onMore();
     const next = holder?.querySelector(".table-wrap");
     if (next) { next.scrollLeft = left; next.scrollTop = top; }
-    scrollTo(scrollX, y);
+    pageTo(y);
   });
   wrap.querySelectorAll("th.sortable").forEach((th) => th.addEventListener("click", () => {
     const key = th.dataset.key;
-    const holder = wrap.parentElement, left = wrap.scrollLeft, top = wrap.scrollTop, y = scrollY;
+    const holder = wrap.parentElement, left = wrap.scrollLeft, top = wrap.scrollTop, y = pageY();
     const c = cols.find((x) => x.key === key);
     if (sortState.key === key) sortState.dir *= -1;
     else { sortState.key = key; sortState.dir = c.dir || (c.num ? -1 : 1); }
     onSort();
     const next = holder?.querySelector(".table-wrap");
     if (next) { next.scrollLeft = left; next.scrollTop = top; }
-    scrollTo(scrollX, y);
+    pageTo(y);
   }));
   return wrap;
 }
@@ -748,6 +748,25 @@ function bindSearch(id, onChange) {
 // the sticky header), because iPhone can leave a fixed bar stuck mid-screen inside a sticky parent after
 // the app comes back from the background. Computers put it back in the header row.
 const PHONE_BAR = matchMedia("(max-width: 999px)");
+// Phones: the page itself never scrolls; <body> is the scrolling box inside it (html.shell). On an iPhone, the
+// home-screen app shifts position: fixed elements while the page scrolls or bounces, so the bottom tab bar
+// would ride up off the bottom edge; with nothing scrolling the page, there's nothing to shift it against.
+// Everything that reads or sets the scroll position goes through pageY() / pageTo().
+const SHELL = () => document.documentElement.classList.contains("shell");
+const pageEl = () => (SHELL() ? document.body : document.scrollingElement || document.documentElement);
+const pageY = () => pageEl().scrollTop;
+function pageTo(y, smooth = false) { const el = pageEl(); if (el.scrollTo) el.scrollTo({ top: y, behavior: smooth ? "smooth" : "auto" }); else el.scrollTop = y; }
+function applyShell() {
+  const on = PHONE_BAR.matches, was = SHELL();
+  if (on === was) return;
+  const y = pageY();
+  document.documentElement.classList.toggle("shell", on);
+  pageTo(y);
+}
+applyShell();
+PHONE_BAR.addEventListener?.("change", applyShell);
+// Scroll listeners on the window still hear the page scrolling when <body> is what scrolls.
+document.body.addEventListener("scroll", () => { if (SHELL()) window.dispatchEvent(new Event("scroll")); }, { passive: true });
 let tabsHome = null;
 function placeTabs() {
   const t = $("tabs");
@@ -789,7 +808,7 @@ document.addEventListener("focusin", queuePin);
 // visible move) to make it settle, then re-measure once its animation has finished.
 document.addEventListener("focusout", () => setTimeout(() => {
   if (typing()) return;
-  if (PHONE_BAR.matches) scrollTo(scrollX, scrollY);
+  if (PHONE_BAR.matches && !SHELL()) scrollTo(scrollX, scrollY);
   pinTabs();
   setTimeout(pinTabs, 350);
 }, 60));
@@ -839,7 +858,7 @@ function renderMatchups() {
       renderMatchups();
     }));
     el.querySelectorAll("[data-mvopen]").forEach((b) => b.addEventListener("click", () => {
-      if (b.dataset.mvopen === curLeague()) { state.openMatchup = +b.dataset.mb; state.muScope = "league"; store.set("ffb.muScope", "league"); renderMatchups(); scrollTo(0, 0); }
+      if (b.dataset.mvopen === curLeague()) { state.openMatchup = +b.dataset.mb; state.muScope = "league"; store.set("ffb.muScope", "league"); renderMatchups(); pageTo(0); }
       else openOtherLeagueGame(b.dataset.mvopen, +b.dataset.mb, "league");
     }));
     $("mv-feed-tg").addEventListener("click", () => { store.set("ffb.mvFeed", store.get("ffb.mvFeed") === "1" ? null : "1"); renderMatchups(); });
@@ -1075,7 +1094,7 @@ function openOtherLeagueGame(lg, mb, scope) {
   if (state.demo) { state.openMatchup = mb; renderMatchups(); return; } // the demo's "other leagues" are the demo again
   const go = switchLeague(lg, "");
   state.pendingOpen = mb;
-  scrollTo(0, 0);
+  pageTo(0);
   return go;
 }
 // Open a game (or the league summary) and slide it in from the side it came from.
@@ -1087,7 +1106,7 @@ function pickMatchup(id, dir) {
   const body = $("mu-body");
   if (body && dir) { body.classList.remove("slide-left", "slide-right"); void body.offsetWidth; body.classList.add(dir > 0 ? "slide-left" : "slide-right"); }
   const bar = $("mu-bar"), top = document.querySelector(".topbar")?.getBoundingClientRect().height || 0;
-  if (bar && bar.getBoundingClientRect().top < top) window.scrollTo({ top: scrollY + bar.getBoundingClientRect().top - top - 8 });
+  if (bar && bar.getBoundingClientRect().top < top) pageTo(pageY() + bar.getBoundingClientRect().top - top - 8);
 }
 const muHtml = (id) => { const m = state.week.matchups.find((x) => x.id === id); return id === "league" ? leagueSummary() : m ? matchupDetail(m, true) : ""; };
 function muNeighbor(dir) {
@@ -2984,11 +3003,11 @@ function renderSchedule() {
     const [wk, mid] = r.dataset.schgame.split(":").map(Number);
     state.pendingOpen = mid;
     await loadWeek(wk);
-    switchTab("matchups"); setUrl(); scrollTo(0, 0);
+    switchTab("matchups"); setUrl(); pageTo(0);
   }));
   el.querySelectorAll("[data-schteam]").forEach((r) => r.addEventListener("click", (e) => {
     if (e.target.closest("[data-tpop], a, button")) return;
-    state.schedTeam = r.dataset.schteam; renderSchedule(); scrollTo({ top: 0, behavior: "smooth" });
+    state.schedTeam = r.dataset.schteam; renderSchedule(); pageTo(0, true);
   }));
 }
 
@@ -5120,6 +5139,29 @@ function renderRoster() {
   const toBench = picked && picked.slotId !== BENCH && !picked.locked;
   const toIR = picked && picked.slotId !== IR && irOK(picked) && irCount < irSlots;
   const emptyRow = (slot, label) => `<div class="er-row empty"><div class="er-l"><button type="button" class="sp tgt" data-empty="${slot}">${slot === IR ? "IR" : "BE"}</button><div class="er-info"><div class="er-name muted">${label}</div></div></div><div class="er-r rs"></div></div>`;
+  // An open starting spot (FLEX, say): its pill, and while a player is picked who can play there, a target to
+  // move him into it.
+  const openSlot = (slot) => {
+    const label = esc(SLOT[slot] || "");
+    const fits = canEdit && picked && !picked.locked && picked.slotId !== slot && (picked.eligible || []).includes(slot);
+    const pillHtml = fits ? `<button type="button" class="sp tgt" data-empty="${slot}" title="Move ${esc(picked.name)} to ${label}">${label}</button>` : `<span class="sp ${picked ? "dim" : "ro"}">${label}</span>`;
+    const note = "Empty";
+    return `<div class="er-row empty open-slot"><div class="er-l">${pillHtml}<div class="hs hs-fb er-empty-hs" aria-hidden="true"></div><div class="er-info"><div class="er-name muted">${note}</div></div></div><div class="er-r rs"></div></div>`;
+  };
+  // Starters in lineup order, every starting spot the league has, open ones included.
+  const starterRows = (starters) => {
+    const sc = state.base.slotCounts || {};
+    const ids = [...new Set([...SLOT_DISPLAY, ...Object.keys(sc).map(Number)])].filter((id) => id !== BENCH && id !== IR && (sc[id] || 0) > 0);
+    const out = [];
+    for (const id of ids) {
+      const here = starters.filter((x) => x.slotId === id);
+      out.push(...here.map(row));
+      for (let i = here.length; i < sc[id]; i++) out.push(openSlot(id));
+    }
+    // Anyone in a slot the settings don't list (shouldn't happen) still shows.
+    out.push(...starters.filter((x) => !ids.includes(x.slotId)).map(row));
+    return out.join("");
+  };
   const section = (title, list, extra = "") => (list.length || extra) ? `<div class="er-sec">
       <div class="er-row er-hd"><div class="er-l">${title}</div><div class="er-r rs">${erHeadsAll()}</div></div>
       ${list.map(row).join("")}${extra}</div>` : "";
@@ -5128,7 +5170,9 @@ function renderRoster() {
   if (side) {
     const bench = side.bench.filter((p) => p.slotId !== IR), ir = side.bench.filter((p) => p.slotId === IR);
     const tick = lc === LINEUP_OK ? ` <span class="lc-tick" title="Lineup is optimal by ESPN's week ${w.week} projections">✓</span>` : "";
-    table = section(`${canEdit ? "Edit starters" : "Starters"}${tick}`, side.starters, side.starters.length ? `<div class="er-row er-total"><div class="er-l"><strong>Starters total</strong></div><div class="er-r rs">${erTotalCells(side.starters)}</div></div>` : "")
+    table = `<div class="er-sec">
+      <div class="er-row er-hd"><div class="er-l">${canEdit ? "Edit starters" : "Starters"}${tick}</div><div class="er-r rs">${erHeadsAll()}</div></div>
+      ${starterRows(side.starters)}${side.starters.length ? `<div class="er-row er-total"><div class="er-l"><strong>Starters total</strong></div><div class="er-r rs">${erTotalCells(side.starters)}</div></div>` : ""}</div>`
       + section(canEdit ? "Edit bench" : "Bench", bench, toBench ? emptyRow(BENCH, picked.slotId === IR && side.players.filter((p) => p.slotId !== IR).length >= rosterSize() ? "Move to bench (needs a drop)" : "Move to bench") : "")
       + section("IR", ir, toIR ? emptyRow(IR, "Move to IR") : "");
   }
@@ -7805,9 +7849,9 @@ function renderTradeAnalyzer() {
   el.querySelectorAll("[data-tg]").forEach((b) => b.addEventListener("click", () => {
     const k = b.dataset.tg, id = b.dataset.id;
     ta[k] = ta[k].map(String).includes(id) ? ta[k].filter((x) => String(x) !== id) : [...ta[k], id].slice(0, 3);
-    const y = scrollY;
+    const y = pageY();
     renderTradeAnalyzer();
-    scrollTo(scrollX, y);
+    pageTo(y);
   }));
   el.querySelectorAll("[data-rm]").forEach((b) => b.addEventListener("click", () => {
     ta[b.dataset.rm] = ta[b.dataset.rm].filter((id) => String(id) !== b.dataset.id);
@@ -8751,7 +8795,7 @@ function keepState(el, draw) {
   const scrolls = [...el.querySelectorAll(".table-wrap, .mu-pane")].map((n) => [n.scrollLeft, n.scrollTop]);
   const a = document.activeElement, focusId = el.contains(a) && a.id ? a.id : null;
   const sel = focusId && typeof a.selectionStart === "number" ? [a.selectionStart, a.selectionEnd] : null;
-  const y = window.scrollY;
+  const y = pageY();
   draw();
   el.querySelectorAll("img").forEach((i) => {
     const old = imgs.get(i.getAttribute("src"))?.shift();
@@ -8765,14 +8809,14 @@ function keepState(el, draw) {
     $(focusId).focus({ preventScroll: true });
     if (sel) try { $(focusId).setSelectionRange(...sel); } catch {}
   }
-  if (Math.abs(window.scrollY - y) > 1) window.scrollTo(0, y);
+  if (Math.abs(pageY() - y) > 1) pageTo(y);
 }
 
 function render() {
   if (!state.week) return;
   if (!$("owner-btn").dataset.wired) { $("owner-btn").dataset.wired = "1"; $("owner-btn").addEventListener("click", openOwnerSignIn); $("notify-btn")?.addEventListener("click", openNotifications); $("chat-open")?.addEventListener("click", openChat); placeChatBtn();
     $("ft-alerts")?.addEventListener("click", openNotifications); $("ft-acct")?.addEventListener("click", openOwnerSignIn);
-    document.querySelectorAll("[data-ftlg]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); if (a.dataset.ftlg !== String(state.leagueId || LEAGUES[0].id)) switchLeague(a.dataset.ftlg, ""); scrollTo(0, 0); })); DESK.addEventListener?.("change", placeChatBtn); }
+    document.querySelectorAll("[data-ftlg]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); if (a.dataset.ftlg !== String(state.leagueId || LEAGUES[0].id)) switchLeague(a.dataset.ftlg, ""); pageTo(0); })); DESK.addEventListener?.("change", placeChatBtn); }
   ensureOwner();
   updateOwnerLink();
   if (!state.live && !state.liveBoot && state.tab !== "live") { state.liveBoot = true; refreshLive().finally(() => { state.liveBoot = false; }); }
@@ -8964,7 +9008,7 @@ function initPullToRefresh() {
   const reset = () => { ind.classList.remove("show", "ready", "busy"); place(0, 0); pulling = false; startY = null; };
   document.addEventListener("touchstart", (e) => {
     startY = null;
-    if (busy || window.scrollY > 0 || e.touches.length > 1 || document.body.classList.contains("modal-open")) return;
+    if (busy || pageY() > 0 || e.touches.length > 1 || document.body.classList.contains("modal-open")) return;
     startY = e.touches[0].clientY;
     startX = e.touches[0].clientX;
   }, { passive: true });
@@ -8974,7 +9018,7 @@ function initPullToRefresh() {
     if (!pulling) {
       // Only a mostly-downward drag from the very top counts (sideways table swipes don't).
       if (y < -4 || Math.abs(x) > 12) { startY = null; return; }
-      if (y < 10 || Math.abs(x) > y || window.scrollY > 0) return;
+      if (y < 10 || Math.abs(x) > y || pageY() > 0) return;
       pulling = true;
       ind.classList.add("show");
     }
@@ -9053,13 +9097,13 @@ function switchTab(tab, from, leaving = false) {
   store.set("ffb.tab", tab);
   render();
   preloadNeighbors();
-  if (from === "peek") { window.scrollTo(0, 0); return; } // already slid in by the swipe
+  if (from === "peek") { pageTo(0); return; } // already slid in by the swipe
   if (from) {
     const v = $(`view-${tab}`);
     v.classList.remove("slide-left", "slide-right");
     void v.offsetWidth; // restart the animation
     v.classList.add(from === "left" ? "slide-left" : "slide-right");
-    window.scrollTo(0, 0);
+    pageTo(0);
   }
 }
 
