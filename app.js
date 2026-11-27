@@ -38,6 +38,7 @@ const ICONS = {
   "cloud-storm": '<path d="M7 18a4.6 4.4 0 0 1 0 -9a5 4.5 0 0 1 11 2h1a3.5 3.5 0 0 1 0 7h-1"/> <path d="M13 14l-2 4l3 0l-2 4"/>',
   "external-link": '<path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6"/> <path d="M11 13l9 -9"/> <path d="M15 4h5v5"/>',
   "shield": '<path d="M12 3a12 12 0 0 0 8.5 3a12 12 0 0 1 -8.5 15a12 12 0 0 1 -8.5 -15a12 12 0 0 0 8.5 -3"/>',
+  "tv": '<path d="M3 9a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -9"/> <path d="M16 3l-4 4l-4 -4"/>',
   "eye": '<path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/> <path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6"/>',
   "first-aid-kit": '<path d="M8 8v-2a2 2 0 0 1 2 -2h4a2 2 0 0 1 2 2v2"/> <path d="M4 8m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/> <path d="M10 14h4"/> <path d="M12 12v4"/>',
   "key": '<path d="M16.555 3.843l3.602 3.602a2.877 2.877 0 0 1 0 4.069l-2.643 2.643a2.877 2.877 0 0 1 -4.069 0l-.301 -.301l-6.558 6.558a2 2 0 0 1 -1.239 .578l-.175 .008h-1.172a1 1 0 0 1 -.993 -.883l-.007 -.117v-1.172a2 2 0 0 1 .467 -1.284l.119 -.13l.414 -.414h2v-2h2v-2l2.144 -2.144l-.301 -.301a2.877 2.877 0 0 1 0 -4.069l2.643 -2.643a2.877 2.877 0 0 1 4.069 0z"/> <path d="M15 9h.01"/>',
@@ -4087,10 +4088,9 @@ function renderLive() {
   if (split && !games.some((g) => g.id === state.liveSel)) state.liveSel = (games.find((g) => g.state === "in") || games[0])?.id;
   const selGame = games.find((g) => g.id === state.liveSel);
   const summary = [counts.in && `${counts.in} live`, counts.pre && `${counts.pre} upcoming`, counts.post && `${counts.post} final`].filter(Boolean).join(" · ");
-  const updated = new Date(L.updated).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
 
   el.innerHTML = `<div class="section-head"><h2>NFL week ${L.sp} ${counts.in ? `<span class="badge live">LIVE</span>` : ""}</h2>
-      <span class="muted small" title="${counts.in ? "Refreshes every 20 seconds" : ""}">Updated ${updated}</span></div>
+      <span class="lv-tools"><button type="button" class="pl-tool" id="lv-watch" title="Where to watch this week's games">${ic("tv")}<span class="pt-lbl"> Where to watch</span></button><button type="button" class="pl-tool" id="lv-nflst" title="NFL division and conference standings">${ic("list-numbers")}<span class="pt-lbl"> NFL standings</span></button></span></div>
     <div class="filters">
       <div class="seg" id="lv-show"><button data-s="rostered" class="${f.show === "rostered" ? "active" : ""}">Rostered players</button><button data-s="all" class="${f.show === "all" ? "active" : ""}">All players</button></div>
       <select id="lv-team" aria-label="Fantasy team"><option value="ALL">All fantasy teams</option>${teamOpts}</select>
@@ -4100,6 +4100,8 @@ function renderLive() {
       : split ? `<div class="mu-split lv-split ${WIDE.matches ? "lv-three" : ""}"><div class="mu-list">${games.map(gameTile).join("")}</div><div class="mu-pane" id="lv-pane">${selGame ? gameCard(selGame, true) : ""}</div>${WIDE.matches ? liveRail(L, games, my) : ""}</div>`
       : `<div class="games">${games.map((g) => gameCard(g)).join("")}</div>`}${games.some((g) => g.state !== "post") ? wxCredit() : ""}`;
   $("lv-show").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { f.show = b.dataset.s; renderLive(); }));
+  $("lv-watch").addEventListener("click", openWatch);
+  $("lv-nflst").addEventListener("click", openNflStandings);
   $("lv-team").addEventListener("change", (e) => { f.team = e.target.value; renderLive(); });
   // Desktop: pick a game from the list.
   el.querySelectorAll("[data-gsel]").forEach((b) => b.addEventListener("click", () => {
@@ -6892,6 +6894,149 @@ document.addEventListener("click", (e) => {
   e.preventDefault(); e.stopPropagation();
   openDvp(c.dataset.dvpPos, c.dataset.dvpDef);
 }, true);
+// ---------- Where to watch (this week's games, network and streaming) ----------
+// ESPN's scoreboard names each game's network. Each network's streaming home is listed beside it. ESPN doesn't
+// say which Sunday CBS / FOX games are regional, so when a network has several games at the same time
+// they're marked "Regional" (shown depending on where you live).
+const WATCH = [
+  [/^cbs/i, "CBS", [["Paramount+", "https://www.paramountplus.com/"]]],
+  [/^fox/i, "FOX", [["FOX One", "https://www.foxone.com/"]]],
+  [/^nbc/i, "NBC", [["Peacock", "https://www.peacocktv.com/"]]],
+  [/^(espn|abc)/i, null, [["ESPN app", "https://www.espn.com/watch/"]]],
+  [/prime/i, "Prime Video", [["Prime Video", "https://www.amazon.com/primevideo"]]],
+  [/netflix/i, "Netflix", [["Netflix", "https://www.netflix.com/"]]],
+  [/^nfl ?(net|network)|^nfln/i, "NFL Network", [["NFL+", "https://www.nfl.com/plus/"]]],
+  [/youtube/i, "YouTube", [["YouTube", "https://www.youtube.com/"]]],
+];
+function watchInfo(broadcast) {
+  const nets = String(broadcast || "").split(/\s*[/,]\s*/).filter(Boolean);
+  const streams = new Map();
+  for (const n of nets) for (const [re, , list] of WATCH) if (re.test(n)) for (const [name, url] of list) streams.set(name, url);
+  return { nets, streams: [...streams] };
+}
+async function openWatch() {
+  const sp = state.live?.sp || state.week?.sp;
+  showModal(`<div class="pm-head"><h2 id="pl-modal-title">${ic("tv")} Where to Watch <span class="muted small">Week ${sp}</span></h2></div><div class="wt-pop"><div class="loading"><span class="spinner"></span> Loading this week's games…</div></div>`);
+  $("pl-modal").querySelector(".modal-card").classList.add("pm-full");
+  const el = $("pl-modal-body").querySelector(".wt-pop");
+  let d;
+  try { d = await fetchScoreboard(sp); } catch (e) { if (el.isConnected) el.innerHTML = `<div class="banner">${esc(e.message)}</div>`; return; }
+  if (!el.isConnected) return;
+  const games = [...(d.games || [])].sort((a, b) => new Date(a.date) - new Date(b.date));
+  if (!games.length) { el.innerHTML = `<p class="muted">No NFL games found for this week.</p>`; return; }
+
+  // Your starters (and your opponent's) in each game, from this week's rosters.
+  const w = state.weekCache?.[state.base.current]?.sp === sp ? state.weekCache[state.base.current] : state.week;
+  const me = String(myTeamId() || ""), mu = w?.matchups?.find((m) => [m.home?.teamId, m.away?.teamId].map(String).includes(me));
+  const opp = mu ? String(String(mu.home?.teamId) === me ? mu.away?.teamId : mu.home?.teamId) : "";
+  const byPro = {};
+  for (const s of w?.sides || []) for (const p of s.players) if (p.proId && (String(s.teamId) === me || String(s.teamId) === opp)) (byPro[p.proId] ||= []).push({ ...p, mine: String(s.teamId) === me });
+  const who = (g, mine) => [...(byPro[g.home.proId] || []), ...(byPro[g.away.proId] || [])].filter((p) => p.mine === mine && p.slotId !== BENCH && p.slotId !== IR);
+
+  // Same network, same kickoff, more than one game: regional.
+  const slotKey = (g) => `${Math.round(new Date(g.date) / 9e5)}`;
+  const netCount = {};
+  for (const g of games) for (const n of watchInfo(g.broadcast).nets) netCount[`${slotKey(g)}|${n.toLowerCase()}`] = (netCount[`${slotKey(g)}|${n.toLowerCase()}`] || 0) + 1;
+
+  const day = (g) => new Date(g.date).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+  const time = (g) => new Date(g.date).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const side = (s) => `<span class="wt-team">${proIc(s.proId)}<b>${esc(s.abbr)}</b></span>`;
+  const status = (g) => g.state === "in" ? `<span class="badge live">LIVE</span> <span class="wt-score">${g.away.score ?? 0}–${g.home.score ?? 0}</span> <span class="muted small">${esc(g.detail || "")}</span>`
+    : g.state === "post" ? `<span class="wt-score">${g.away.score ?? 0}–${g.home.score ?? 0}</span> <span class="muted small">Final</span>`
+    : `<span class="wt-time">${time(g)}</span>`;
+  const names = (list) => list.map((p) => esc(shortName(p.name))).join(", ");
+  let lastDay = "", lastSlot = "";
+  const rows = games.map((g) => {
+    const { nets, streams } = watchInfo(g.broadcast);
+    const regional = nets.some((n) => netCount[`${slotKey(g)}|${n.toLowerCase()}`] > 1);
+    const mine = who(g, true), theirs = who(g, false);
+    const dh = day(g) !== lastDay ? `<h3 class="wt-day">${esc(day(g))}</h3>` : "";
+    const th = dh || slotKey(g) !== lastSlot ? `<div class="wt-slot">${time(g)}</div>` : "";
+    lastDay = day(g); lastSlot = slotKey(g);
+    return `${dh}${th}<div class="wt-game ${g.state === "in" ? "live" : ""} ${mine.length ? "has-mine" : ""}">
+      <div class="wt-match">${side(g.away)}<span class="muted">@</span>${side(g.home)}</div>
+      <div class="wt-status">${status(g)}</div>
+      <div class="wt-where">${nets.length ? nets.map((n) => `<span class="wt-net">${esc(n)}</span>`).join("") : `<span class="muted small">TBD</span>`}${regional ? `<span class="wt-reg" data-tip="${esc("<b>Regional</b>Shown in some areas only; check your local CBS / FOX station. Out of your market: NFL Sunday Ticket.")}">Regional</span>` : ""}
+        ${streams.map(([n, u]) => `<a class="wt-stream" href="${u}" target="_blank" rel="noopener">${esc(n)} ${ic("external-link")}</a>`).join("")}</div>
+      ${mine.length || theirs.length ? `<div class="wt-who small">${mine.length ? `<span><b>Yours:</b> ${names(mine)}</span>` : ""}${theirs.length ? `<span class="muted"><b>Opponent's:</b> ${names(theirs)}</span>` : ""}</div>` : ""}
+    </div>`;
+  }).join("");
+  el.innerHTML = `<p class="small muted wt-note">Kickoff times are in your time zone.${me ? " Games with your starters are highlighted." : ""}</p>${rows}
+    <div class="wt-always small">
+      <p><b>Every game, in or out of your area</b></p>
+      <p><a href="https://tv.youtube.com/nfl" target="_blank" rel="noopener">NFL Sunday Ticket</a>: every out-of-market Sunday afternoon game (YouTube TV or YouTube).</p>
+      <p><a href="https://www.nfl.com/plus/" target="_blank" rel="noopener">NFL+</a>: your local and prime-time games live on a phone or tablet.</p>
+      <p>CBS, FOX, NBC and ABC games are free over the air with an antenna.</p>
+    </div>`;
+}
+
+// ---------- NFL standings (divisions and conferences) ----------
+// ESPN's public standings, read straight from the browser (ESPN allows it), so no Netlify function is used.
+async function fetchNflStandings() {
+  const res = await fetch(`https://site.api.espn.com/apis/v2/sports/football/nfl/standings?level=3&season=${encodeURIComponent(state.base.season)}&seasontype=2`);
+  if (!res.ok) throw new Error(`Couldn't load NFL standings (${res.status}).`);
+  const d = await res.json();
+  return (d.children || []).map((c) => ({
+    name: c.name, abbr: c.abbreviation,
+    divisions: (c.children || []).map((dv) => ({
+      name: dv.name.replace(`${c.abbreviation} `, ""),
+      teams: (dv.standings?.entries || []).map((e) => {
+        const s = Object.fromEntries((e.stats || []).map((x) => [x.name, x]));
+        const v = (k) => s[k]?.value, dv2 = (k) => s[k]?.displayValue;
+        return { abbr: e.team.abbreviation, name: e.team.displayName, nick: e.team.name || e.team.shortDisplayName, w: v("wins") || 0, l: v("losses") || 0, t: v("ties") || 0,
+          pct: dv2("winPercent"), seed: v("playoffSeed") || null, div: dv2("divisionRecord"), conf: dv2("vs. Conf."), home: dv2("Home"), road: dv2("Road"), strk: dv2("streak"),
+          pf: v("pointsFor") || 0, pa: v("pointsAgainst") || 0, diff: v("differential") ?? (v("pointsFor") || 0) - (v("pointsAgainst") || 0), gb: dv2("gamesBehind") };
+      }),
+    })),
+  }));
+}
+function openNflStandings() {
+  const f = (state.nflStF ||= { view: "div" });
+  showModal(`<div class="pm-head"><h2 id="pl-modal-title">${ic("list-numbers")} NFL Standings <span class="muted small">${esc(state.base.season)}</span></h2></div><div class="ns-pop"></div>`);
+  $("pl-modal").querySelector(".modal-card").classList.add("pm-full", "dvp-card");
+  const el = $("pl-modal-body").querySelector(".ns-pop");
+  const draw = () => {
+    if (!el.isConnected) return;
+    const S = state.nflSt;
+    if (!S || S.season !== state.base.season || (!S.error && Date.now() - S.at > 6e5)) {
+      el.innerHTML = `<div class="loading"><span class="spinner"></span> Loading NFL standings…</div>`;
+      if (!state.nflStLoading) {
+        state.nflStLoading = true;
+        fetchNflStandings().then((c) => { state.nflSt = { season: state.base.season, confs: c, at: Date.now() }; })
+          .catch((e) => { state.nflSt = { season: state.base.season, error: e.message, confs: [] }; })
+          .finally(() => { state.nflStLoading = false; draw(); });
+      }
+      return;
+    }
+    if (S.error) { el.innerHTML = `<div class="banner">${esc(S.error)}</div>`; return; }
+    // Teams your players are on (starters and bench), marked with a dot.
+    const mine = new Set((state.week?.sides || []).filter((s) => String(s.teamId) === String(myTeamId() || "")).flatMap((s) => s.players.map((p) => PRO[p.proId])));
+    const rec = (t) => `${t.w}-${t.l}${t.t ? `-${t.t}` : ""}`;
+    const teamCell = (t, seed) => `<td class="pt-player"><span class="ns-team">${seed ? `<span class="ns-seed ${t.seed <= 7 ? "in" : ""}">${t.seed}</span>` : ""}${proIc(ABBR_PRO[t.abbr])}<span class="nm-full">${esc(t.nick)}</span><span class="nm-short">${esc(t.abbr)}</span>${mine.has(t.abbr) ? `<span class="ns-mine" title="One of your players is on this team"></span>` : ""}</span></td>`;
+    const diff = (t) => `<span class="${t.diff > 0 ? "pos" : t.diff < 0 ? "neg" : ""}">${t.diff > 0 ? "+" : ""}${t.diff}</span>`;
+    const head = (first, cols) => `<thead><tr><th class="pt-player">${first}</th>${cols.map(([l, tip]) => `<th class="num" title="${esc(tip)}">${l}</th>`).join("")}</tr></thead>`;
+    let body;
+    if (f.view === "div") {
+      const cols = [["W-L", "Record"], ["Pct", "Winning percentage"], ["GB", "Games behind the division leader"], ["Div", "Record in the division"], ["Conf", "Record in the conference"], ["Home", "Home record"], ["Road", "Road record"], ["PF", "Points scored"], ["PA", "Points allowed"], ["Diff", "Point differential"], ["Strk", "Current streak"]];
+      body = `<div class="ns-grid">${S.confs.map((c) => c.divisions.map((dv) => `<div class="table-wrap ns-div"><table class="data pt-table ns-table">${head(`${esc(c.abbr)} ${esc(dv.name)}`, cols)}<tbody>${dv.teams.map((t, i) => `<tr class="${i === 0 ? "ns-lead" : ""}">${teamCell(t)}
+        <td class="num">${rec(t)}</td><td class="num">${esc(t.pct || "")}</td><td class="num">${esc(t.gb || "–")}</td><td class="num">${esc(t.div || "")}</td><td class="num">${esc(t.conf || "")}</td><td class="num">${esc(t.home || "")}</td><td class="num">${esc(t.road || "")}</td>
+        <td class="num">${t.pf}</td><td class="num">${t.pa}</td><td class="num">${diff(t)}</td><td class="num">${esc(t.strk || "")}</td></tr>`).join("")}</tbody></table></div>`).join("")).join("")}</div>`;
+    } else {
+      // Conference: seeds 1–16 (division winners take 1–4, wild cards 5–7); a line under the 7th seed.
+      const cols = [["W-L", "Record"], ["Pct", "Winning percentage"], ["Div", "Record in the division"], ["Conf", "Record in the conference"], ["Diff", "Point differential"], ["Strk", "Current streak"]];
+      body = `<div class="ns-grid two">${S.confs.map((c) => {
+        const teams = c.divisions.flatMap((dv) => dv.teams.map((t, i) => ({ ...t, dname: dv.name, leader: i === 0 }))).sort((a, b) => (a.seed || 99) - (b.seed || 99));
+        return `<div class="table-wrap ns-div"><table class="data pt-table ns-table">${head(esc(c.name), cols)}<tbody>${teams.map((t) => `<tr class="${t.seed === 7 ? "ns-cut" : ""} ${t.seed <= 4 ? "ns-lead" : ""}">${teamCell(t, true)}
+          <td class="num">${rec(t)}</td><td class="num">${esc(t.pct || "")}</td><td class="num">${esc(t.div || "")}</td><td class="num">${esc(t.conf || "")}</td><td class="num">${diff(t)}</td><td class="num">${esc(t.strk || "")}</td></tr>`).join("")}</tbody></table></div>`;
+      }).join("")}</div><p class="small muted">Seeds 1–4: division leaders (1st gets the only bye). 5–7: wild cards. The line marks the playoff cutoff.</p>`;
+    }
+    el.innerHTML = `<div class="filters"><div class="seg" id="ns-view">${[["div", "Divisions"], ["conf", "Conferences"]].map(([k, l]) => `<button type="button" data-v="${k}" class="${f.view === k ? "active" : ""}">${l}</button>`).join("")}</div>
+      ${mine.size ? `<span class="small muted"><span class="ns-mine"></span> your players' teams</span>` : ""}</div>${body}<p class="fc-credit small muted">Data: ESPN</p>`;
+    el.querySelectorAll("#ns-view button").forEach((b) => b.addEventListener("click", () => { f.view = b.dataset.v; draw(); }));
+  };
+  draw();
+}
+
 
 // The Injury Report's columns, shared with the Players table on computers.
 function injuryKit(D, week) {
