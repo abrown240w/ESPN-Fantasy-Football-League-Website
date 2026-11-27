@@ -3083,9 +3083,14 @@ html.po-mode[data-theme="dark"] .er-chip[data-chip="bracket"] .er-chip-t, html.p
 /* Phones: the page stays put and the content scrolls inside <body> (see SHELL in app.js), so the bottom tab bar
    can't be shifted off the bottom edge while scrolling. */
 html.shell { height: 100%; overflow: hidden; }
-html.shell body { height: 100%; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
+html.shell body { height: 100%; box-sizing: border-box; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; padding-top: var(--top-h, 0px); }
+/* The top bar is fixed (not sticky) in the phone layout: iPhones can drop sticky elements inside a scrolling box,
+   while fixed ones hold. The content is padded down by the bar's height (--top-h, kept up to date in app.js). */
+html.shell .topbar { position: fixed; top: 0; left: 0; right: 0; }
 html.shell body.modal-open { overflow: hidden; }
 
 /* Roster: an open starting spot (FLEX with nobody in it) */
 .er-row.open-slot .er-empty-hs { --s: 40px; background: transparent; border: 2px dashed var(--axis); box-sizing: border-box; }
 .er-row.open-slot .er-name { font-weight: 500; font-style: italic; }
+/* In the phone layout the page is already padded by the top bar, so things that stick under it stick at 0. */
+html.shell .stick-anchor, html.shell .er-tools { top: 0; }

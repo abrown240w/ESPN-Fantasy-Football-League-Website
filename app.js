@@ -765,6 +765,14 @@ function applyShell() {
 }
 applyShell();
 PHONE_BAR.addEventListener?.("change", applyShell);
+// The phone layout pads the page by the top bar's height (--top-h); keep it right whenever the bar changes size
+// (the league sub-tabs showing or hiding, rotation, text size).
+{
+  const tb = document.querySelector(".topbar");
+  const setTop = () => document.documentElement.style.setProperty("--top-h", `${Math.round(tb?.getBoundingClientRect().height || 0)}px`);
+  if (tb && window.ResizeObserver) new ResizeObserver(setTop).observe(tb);
+  setTop();
+}
 // Scroll listeners on the window still hear the page scrolling when <body> is what scrolls.
 document.body.addEventListener("scroll", () => { if (SHELL()) window.dispatchEvent(new Event("scroll")); }, { passive: true });
 let tabsHome = null;
@@ -5106,7 +5114,11 @@ function renderRoster() {
   const lm = !myTeam && !!own?.signedIn && own.kind === "owner" && !state.demo;
   const canEdit = (myTeam || lm) && w.week >= state.base.current; // later weeks too: set them ahead of time
   const ed = !canEdit ? null : state.lineupEdit?.teamId === String(sel) ? state.lineupEdit : (state.lineupEdit = { teamId: String(sel), pick: null });
-  const picked = ed?.pick ? side?.players.find((x) => String(x.id) === String(ed.pick)) : null;
+  // What's picked: a player (his id), or an empty starting spot ("slot:23") to fill from the bench.
+  const pickedSlot = typeof ed?.pick === "string" && ed.pick.startsWith("slot:") ? Number(ed.pick.slice(5)) : null;
+  const picked = ed?.pick && pickedSlot == null ? side?.players.find((x) => String(x.id) === String(ed.pick)) : null;
+  // A bench player who can fill the picked empty spot.
+  const fillsSlot = (p) => pickedSlot != null && !p.locked && p.slotId === BENCH && (p.eligible || []).includes(pickedSlot);
   const rn = side ? ensureNews(side.players.map((p) => p.id), () => { if (state.tab === "roster") render(); }) : null;
   const unread = (p) => !!rn && unreadNews(String(p.id), rn.players?.[p.id]).length > 0;
   // Only used for Quick Lineup's moves and the ✓ next to Starters (the card itself isn't shown here).
@@ -5117,6 +5129,7 @@ function renderRoster() {
     const label = p.slotId === BENCH ? "BE" : esc(SLOT[p.slotId] || p.slot);
     if (!canEdit) return `<span class="sp ro">${label}</span>`;
     if (p.locked) return `<span class="sp locked" title="Locked: his game has started">${label}</span>`;
+    if (pickedSlot != null) return fillsSlot(p) ? `<button type="button" class="sp tgt" data-sp="${esc(p.id)}" title="Move ${esc(p.name)} to ${esc(SLOT[pickedSlot] || "")}">${label}</button>` : `<span class="sp dim">${label}</span>`;
     if (!picked) return `<button type="button" class="sp" data-sp="${esc(p.id)}" title="Move ${esc(p.name)}">${label}</button>`;
     if (String(picked.id) === String(p.id)) return `<button type="button" class="sp on" data-sp="${esc(p.id)}" title="Cancel">${label}</button>`;
     return canMove(picked, p) ? `<button type="button" class="sp tgt" data-sp="${esc(p.id)}" title="Swap with ${esc(picked.name)}">${label}</button>` : `<span class="sp dim">${label}</span>`;
@@ -5144,9 +5157,12 @@ function renderRoster() {
   const openSlot = (slot) => {
     const label = esc(SLOT[slot] || "");
     const fits = canEdit && picked && !picked.locked && picked.slotId !== slot && (picked.eligible || []).includes(slot);
-    const pillHtml = fits ? `<button type="button" class="sp tgt" data-empty="${slot}" title="Move ${esc(picked.name)} to ${label}">${label}</button>` : `<span class="sp ${picked ? "dim" : "ro"}">${label}</span>`;
+    const pillHtml = fits ? `<button type="button" class="sp tgt" data-empty="${slot}" title="Move ${esc(picked.name)} to ${label}">${label}</button>`
+      : canEdit && pickedSlot === slot ? `<button type="button" class="sp on" data-pickslot="${slot}" title="Cancel">${label}</button>`
+      : canEdit && !picked && pickedSlot == null ? `<button type="button" class="sp" data-pickslot="${slot}" title="Fill ${label} from the bench">${label}</button>`
+      : `<span class="sp ${picked || pickedSlot != null ? "dim" : "ro"}">${label}</span>`;
     const note = "Empty";
-    return `<div class="er-row empty open-slot"><div class="er-l">${pillHtml}<div class="hs hs-fb er-empty-hs" aria-hidden="true"></div><div class="er-info"><div class="er-name muted">${note}</div></div></div><div class="er-r rs"></div></div>`;
+    return `<div class="er-row empty open-slot ${pickedSlot === slot ? "picked" : ""}"><div class="er-l">${pillHtml}<div class="hs hs-fb er-empty-hs" aria-hidden="true"></div><div class="er-info"><div class="er-name muted">${note}</div></div></div><div class="er-r rs"></div></div>`;
   };
   // Starters in lineup order, every starting spot the league has, open ones included.
   const starterRows = (starters) => {
@@ -5211,7 +5227,8 @@ function renderRoster() {
       <div class="er-chips">${chips}</div></div>`;
   const viewLabel = ER_VIEWS.find(([k]) => k === erView())[1];
   const tools = side ? `<div class="er-tools">${canEdit ? `<button type="button" class="er-btn" id="er-quick">Quick Lineup</button>` : ""}<button type="button" class="er-btn" id="er-views">${viewLabel} <span class="caret">▾</span></button></div>` : "";
-  const moving = picked ? `<div class="er-moving"><span>Moving <strong>${esc(picked.name)}</strong>: tap a highlighted spot</span><span class="rh-edit-btns">${lm ? "" : `<button type="button" class="mv-cancel" id="mv-drop">Drop</button>`}<button type="button" class="mv-done" id="mv-done">Cancel</button></span></div>`
+  const moving = pickedSlot != null ? `<div class="er-moving"><span>Filling <strong>${esc(SLOT[pickedSlot] || "")}</strong>: tap a highlighted player</span><span class="rh-edit-btns"><button type="button" class="mv-done" id="mv-done">Cancel</button></span></div>`
+    : picked ? `<div class="er-moving"><span>Moving <strong>${esc(picked.name)}</strong>: tap a highlighted spot</span><span class="rh-edit-btns">${lm ? "" : `<button type="button" class="mv-cancel" id="mv-drop">Drop</button>`}<button type="button" class="mv-done" id="mv-done">Cancel</button></span></div>`
     : lm && canEdit ? `<div class="er-moving er-lm"><span>${ic("key")} Commissioner mode: changes to ${esc(team(sel).name)}'s lineup go to ESPN as the League Manager.</span></div>` : "";
   el.innerHTML = DESK.matches
     ? `<div class="er-layout"><div class="er-main">${moving}<div class="card er-table ev-desk">${table}</div>${side ? playoffSchedule(side) : ""}</div>
@@ -5259,9 +5276,21 @@ function renderRoster() {
   // Roster moves with the slot pills.
   el.querySelectorAll("[data-sp]").forEach((b) => b.addEventListener("click", () => {
     const p = side.players.find((x) => String(x.id) === b.dataset.sp);
+    if (pickedSlot != null) {
+      // Filling a picked empty spot with this player.
+      if (!b.classList.contains("tgt")) return;
+      if (lm) confirmLineup(sel, [[p, pickedSlot]], { lm });
+      else sendLineup(sel, [[p, pickedSlot]]);
+      return;
+    }
     if (!picked || b.classList.contains("on")) { state.lineupEdit.pick = picked ? null : p.id; renderRoster(); return; }
     if (lm) confirmLineup(sel, [[picked, p.slotId], [p, picked.slotId]], { lm });
     else sendLineup(sel, [[picked, p.slotId], [p, picked.slotId]]);
+  }));
+  el.querySelectorAll("[data-pickslot]").forEach((b) => b.addEventListener("click", () => {
+    const k = `slot:${b.dataset.pickslot}`;
+    state.lineupEdit.pick = state.lineupEdit.pick === k ? null : k;
+    renderRoster();
   }));
   el.querySelectorAll("[data-empty]").forEach((b) => b.addEventListener("click", () => {
     const slot = Number(b.dataset.empty);
