@@ -3490,7 +3490,10 @@ function shownPlay(g) {
   const lp = g.field?.lastPlay;
   const hold = holds[g.id];
   if (lp && isTdPlay(lp, g.lastPlay)) {
-    if (!hold || hold.text !== g.lastPlay) holds[g.id] = { lp, text: g.lastPlay, at: Date.now(), gone: 0 };
+    // ESPN adds the extra point (or two-point try) to the touchdown play's own text once it happens
+    // ("... TOUCHDOWN. T.Bass extra point is GOOD ..."): the same touchdown, so it keeps its start time.
+    const sameTd = hold && String(hold.text || "").split("TOUCHDOWN")[0] === String(g.lastPlay || "").split("TOUCHDOWN")[0];
+    if (!hold || hold.text !== g.lastPlay) holds[g.id] = { lp, text: g.lastPlay, at: sameTd ? hold.at : Date.now(), gone: 0 };
     return { lp, text: g.lastPlay, earlier: false, td: holds[g.id] };
   }
   if (hold) {
@@ -3614,7 +3617,7 @@ function tdPlayPts(role, yds, slotId) {
     : role === "rush" ? y * pt(24) + pt(25) + long(35, 36) : null;
   return v == null ? null : Math.round(v * 100) / 100;
 }
-function tdCard(g, shown, tdEz, tdAgo, home, away) {
+function tdCard(g, shown, tdEz, tdAgo, home, away, calm = tdAgo > TD_CELEBRATE_MS) {
   const lp = shown.lp, who = tdPeople(shown.text);
   const ids = [home.proId, away.proId];
   const scorer = tdMatch(who.scorer, ids), passer0 = who.passer ? tdMatch(who.passer, ids) : null;
@@ -3638,7 +3641,7 @@ function tdCard(g, shown, tdEz, tdAgo, home, away) {
     return `<div class="tdc-p"><b>${esc(nm)}</b>${pts != null ? `<em>+${f1(pts)}</em>` : ""}${owner ? `<i>${logoImg(owner, 14)}${esc(owner.abbrev)}</i>` : ""}</div>`;
   };
   const scorerName = who.scorer ? who.scorer.replace(".", ". ") : `${side.abbr} touchdown`;
-  return `<div class="td-card ${tdEz === "h" ? "right" : "left"} ${tdAgo > TD_CELEBRATE_MS ? "calm" : ""}" style="--tdc:${esc(color)};--td-ago:${-tdAgo}ms" aria-hidden="true"><div class="tdc-in">
+  return `<div class="td-card ${tdEz === "h" ? "right" : "left"} ${calm ? "calm" : ""}" style="--tdc:${esc(color)};--td-ago:${-tdAgo}ms" aria-hidden="true"><div class="tdc-in">
       <div class="tdc-photos">
         <div class="tdc-photo ${scorer ? "" : "logo"}"><img src="${scorer ? photo(scorer, 240) : logoSrc}" alt="" data-logo="${logoSrc}"></div>
         ${passer ? `<div class="tdc-photo tdc-qb"><img src="${photo(passer, 240)}" alt="" data-logo="${logoSrc}"></div>` : ""}
@@ -3711,9 +3714,12 @@ function fieldGraphicRaw(g) {
   // data comes in, so a redraw is set for when it ends; after that it's drawn as a plain (gold) touchdown.
   const tdHeld = shown?.td && isTdPlay(shown.lp, shown.text) ? shown.td : null;
   const tdAgo = tdHeld ? Date.now() - tdHeld.at : 0;
-  const tdShown = tdHeld && tdAgo < TD_CELEBRATE_MS ? tdHeld : null;
+  // The celebration runs until the extra point / two-point try is logged (written onto the touchdown play, or as
+  // the next play), and for at least 45 seconds; 8 minutes at the most (a long break, halftime).
+  const tryDone = !!shown?.earlier || /extra point|two-point|2-pt|conversion|kick is (no )?good/i.test(String(shown?.text || "").split("TOUCHDOWN").slice(1).join(" "));
+  const tdShown = tdHeld && (tdAgo < TD_CELEBRATE_MS || (!tryDone && tdAgo < 8 * 60000)) ? tdHeld : null;
   const tdEz = tdShown ? (shown.lp.end <= 50 ? "h" : "a") : null;
-  if (tdShown && !(state.tdRedraw ||= {})[g.id]) {
+  if (tdShown && tdAgo < TD_CELEBRATE_MS && !(state.tdRedraw ||= {})[g.id]) {
     state.tdRedraw[g.id] = setTimeout(() => {
       delete state.tdRedraw[g.id];
       if (state.tab === "live") keepState($("view-live"), renderLive);
@@ -3893,7 +3899,7 @@ function fieldGraphicRaw(g) {
   let card = "";
   try {
     const tc = tdCardFor(g, shown, tdHeld);
-    if (tc) card = tdCard(g, tc, tc.lp.end <= 50 ? "h" : "a", Date.now() - tc.at, home, away);
+    if (tc) card = tdCard(g, tc, tc.lp.end <= 50 ? "h" : "a", Date.now() - tc.at, home, away, !tdShown);
   } catch (e) { console.error("Touchdown card failed", e); }
   return `<div class="field-wrap ${card ? "has-td-card" : ""}">
     ${band ? `<div class="fw-band" style="background:${esc(band.color)}">${esc(band.text)}</div>` : ""}
