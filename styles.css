@@ -3189,3 +3189,24 @@ html.shell .stick-anchor, html.shell .er-tools { top: 0; }
 .wt-ans.app .wt-ico, .wt-ans.cable .wt-ico { color: var(--accent-ink); }
 .wt-ans.no { grid-template-columns: 1fr; border-style: dashed; background: transparent; }
 .wt-ans.no .wt-big { font-size: .95rem; color: var(--ink-2); }
+
+/* Taunts (TD popup) */
+.td-it .td-taunt { justify-self: start; margin-top: 3px; font: inherit; font-size: .72rem; font-weight: 800; padding: 2px 9px; border-radius: 999px; border: 1px solid #f97316; background: #fff7ed; color: #c2410c; cursor: pointer; }
+.td-col.right .td-it .td-taunt { justify-self: end; }
+.td-it .td-taunt.done { border-color: var(--border); background: transparent; color: var(--muted); cursor: default; }
+:root[data-theme="dark"] .td-it .td-taunt:not(.done) { background: rgba(249,115,22,.15); color: #fdba74; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .td-it .td-taunt:not(.done) { background: rgba(249,115,22,.15); color: #fdba74; } }
+.tn-pop { display: grid; gap: 8px; min-width: min(320px, 80vw); }
+.tn-head { display: flex; align-items: center; gap: 10px; }
+.tn-head strong { font-size: 1rem; }
+.tn-what { margin: -4px 0 0; }
+.tn-lines { display: grid; gap: 5px; max-height: 210px; overflow-y: auto; }
+.tn-line { text-align: left; font: inherit; font-size: .84rem; padding: 7px 9px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer; line-height: 1.3; }
+.tn-line.on { border-color: #f97316; box-shadow: inset 0 0 0 1px #f97316; }
+.tn-text { width: 100%; box-sizing: border-box; font: inherit; font-size: .9rem; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); resize: vertical; }
+.tn-where { justify-self: start; }
+.tn-send { font: inherit; font-weight: 800; padding: 10px 14px; border: 0; border-radius: 10px; background: #ea580c; color: #fff; cursor: pointer; }
+.tn-send:disabled { opacity: .6; cursor: default; }
+.tn-note { margin: 0; }
+.tn-done { justify-items: center; text-align: center; padding: 8px 0; }
+.tn-done .tn-big { font-size: 2.2rem; line-height: 1; }

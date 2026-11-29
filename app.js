@@ -1577,7 +1577,7 @@ function refreshFeeds(m, lg) {
   }
   if (lg === curLeague() && state.tab === "matchups" && state.openMatchup === m.id && $("mu-feed")) $("mu-feed").innerHTML = scoringFeed(m);
   const pop = state.mxPop;
-  if (pop && pop.m.id === m.id && pop.lg === lg && !$("pts-modal").hidden) {
+  if (pop && pop.m.id === m.id && pop.lg === lg && !$("pts-modal").hidden && !$("pts-body").querySelector(".tn-pop")) { // not while writing a taunt
     $("pts-body").innerHTML = inLeague(lg === curLeague() ? null : state.xl?.[lg], () => (pop.kind === "td" ? tdPopHtml(m) : scoringFeed(m)));
     placePts();
   }
@@ -1585,12 +1585,18 @@ function refreshFeeds(m, lg) {
 // Who scored the touchdowns, each team on its own side: the brief detail from the scoring feed.
 function tdPopHtml(m) {
   const { rows, loading } = feedRows(m);
+  // Taunts: on your own team's touchdowns, when you're signed in (they go out as you, in ESPN chat).
+  const own = ensureOwner(), mine = own?.signedIn && !state.demo ? [m.home, m.away].find((s) => s && (own.teams || []).map(String).includes(String(s.teamId))) : null;
   const col = (s, right) => {
     const ids = new Set(s.starters.map((p) => String(p.id))), t = team(s.teamId), list = [];
     for (const x of [...rows].reverse()) for (const w of x.who) {
       if (!ids.has(String(w.p.id))) continue;
       const td = w.what.split(" · ").filter((z) => /TD/.test(z));
-      if (td.length) list.push(`<div class="td-it"><strong>${esc(shortName(w.p.name))}</strong><span>${esc(td.join(", "))}</span><small class="muted">${qtr(x.pl.period)} ${esc(x.pl.clock)}</small></div>`);
+      if (!td.length) continue;
+      const key = `${curLid()}|${m.id}|${w.p.id}|${x.pl.period}|${x.pl.clock}`;
+      const taunt = mine === s && m.away ? (tauntSent(key) ? `<span class="td-taunt done">Taunted ✓</span>`
+        : `<button type="button" class="td-taunt" data-taunt="${esc(key)}" data-tp="${esc(shortName(w.p.name))}" data-tw="${esc(td.join(", "))}">🔥 Taunt</button>`) : "";
+      list.push(`<div class="td-it"><strong>${esc(shortName(w.p.name))}</strong><span>${esc(td.join(", "))}</span><small class="muted">${qtr(x.pl.period)} ${esc(x.pl.clock)}</small>${taunt}</div>`);
     }
     return `<div class="td-col ${right ? "right" : ""}"><div class="td-h">${right ? "" : logoImg(t, 20)}<strong>${sum(s.starters, (p) => p.tds || 0)} TD</strong>${right ? logoImg(t, 20) : ""}</div>
       ${list.join("") || (loading ? `<span class="spinner"></span>` : `<p class="muted small">None</p>`)}</div>`;
@@ -1612,6 +1618,96 @@ document.addEventListener("click", (e) => {
   $("pts-body").innerHTML = inLeague(x, () => (kind === "td" ? tdPopHtml(m) : scoringFeed(m)));
   $("pts-modal").querySelector(".pts-card").classList.toggle("wide", kind === "feed");
   placePts();
+});
+
+// ---------- Taunts (like ESPN's) ----------
+// After one of your players scores, the 🔥 Taunt button in the TD popup opens a few ready-made lines (filled in
+// with the player, the play and your opponent), editable, sent as an ESPN chat direct message to your opponent
+// (reusing your DM with them, or starting one), or posted in league chat. Each touchdown can be taunted once.
+const tauntSent = (key) => { try { return !!JSON.parse(localStorage.getItem("ffb.taunts") || "{}")[key]; } catch { return false; } };
+const markTaunt = (key) => { try { const o = JSON.parse(localStorage.getItem("ffb.taunts") || "{}"); o[key] = Date.now(); const keep = Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 200); localStorage.setItem("ffb.taunts", JSON.stringify(Object.fromEntries(keep))); } catch { /* private mode */ } };
+async function tauntReq(route, body) {
+  const lid = curLid(), season = state.base.season;
+  const r = body ? await fetch(`/api/roster/${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ leagueId: lid, season, ...body }) })
+    : await fetch(`/api/roster/${route}?${new URLSearchParams({ leagueId: lid, season })}`);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.message || `Request failed (${r.status})`);
+  return d;
+}
+function tauntLines(player, play, oppTeam, oppFirst, myScore, oppScore) {
+  const who = oppFirst || oppTeam;
+  const lead = myScore > oppScore ? `${f2(myScore)}–${f2(oppScore)}, by the way.` : `Coming for you: ${f2(myScore)}–${f2(oppScore)}.`;
+  return [
+    `🔥 ${player} just took it to the house. ${lead}`,
+    `🏈 TOUCHDOWN ${player}! Might want to check on your lineup, ${who}.`,
+    `😂 ${player} says hi. Your defense is more of a suggestion, ${who}.`,
+    `🧹 ${play} for ${player}. Start warming up the broom.`,
+    `📈 Six more for me. Thoughts and prayers, ${who}.`,
+    `🍿 Just sitting here watching ${player} cook. Enjoy the show, ${who}.`,
+  ];
+}
+function openTaunt(btn) {
+  const pop = state.mxPop, m = pop?.m;
+  if (!m) return;
+  const own = ensureOwner(), mine = [m.home, m.away].find((s) => s && (own?.teams || []).map(String).includes(String(s.teamId)));
+  const opp = mine === m.home ? m.away : m.home;
+  if (!mine || !opp) return;
+  const key = btn.dataset.taunt, player = btn.dataset.tp, play = btn.dataset.tw, oppTeam = team(opp.teamId).name;
+  const body = $("pts-body");
+  let first = "", where = "dm";
+  const draw = () => {
+    const lines = tauntLines(player, play, oppTeam, first, mine.score ?? 0, opp.score ?? 0);
+    body.innerHTML = `<div class="tn-pop">
+      <div class="tn-head"><button type="button" class="linkish tn-back">‹ Back</button><strong>🔥 Taunt ${esc(first || oppTeam)}</strong></div>
+      <p class="small muted tn-what">${esc(player)} · ${esc(play)}</p>
+      <div class="tn-lines">${lines.map((l, i) => `<button type="button" class="tn-line" data-i="${i}">${esc(l)}</button>`).join("")}</div>
+      <textarea class="tn-text" rows="3" maxlength="500" placeholder="Pick one above or write your own">${esc(lines[0])}</textarea>
+      <div class="seg tn-where" role="group" aria-label="Send to"><button type="button" data-w="dm" class="${where === "dm" ? "active" : ""}">To ${esc(first || "your opponent")}</button><button type="button" data-w="league" class="${where === "league" ? "active" : ""}">League chat</button></div>
+      <button type="button" class="tn-send">Send taunt</button>
+      <p class="small muted tn-note">${where === "dm" ? `Goes to ${esc(first || oppTeam)} as an ESPN chat message, from you.` : "Posted in your league's ESPN chat, from you."}</p>
+    </div>`;
+    const ta = body.querySelector(".tn-text");
+    body.querySelector(".tn-back").addEventListener("click", () => { body.innerHTML = tdPopHtml(m); placePts(); });
+    body.querySelectorAll(".tn-line").forEach((b) => b.addEventListener("click", () => { ta.value = lines[+b.dataset.i]; body.querySelectorAll(".tn-line").forEach((x) => x.classList.toggle("on", x === b)); }));
+    body.querySelectorAll(".tn-where button").forEach((b) => b.addEventListener("click", () => { const keep = ta.value; where = b.dataset.w; draw(); body.querySelector(".tn-text").value = keep; }));
+    body.querySelector(".tn-send").addEventListener("click", async (e) => {
+      const text = ta.value.trim();
+      if (!text) { ta.focus(); return; }
+      const send = e.currentTarget;
+      send.disabled = true; send.textContent = "Sending…";
+      try {
+        const d = await tauntReq("chat");
+        if (where === "league") {
+          const lc = (d.topics || []).find((x) => x.type === "CHAT_ALL_MEMBERS");
+          if (!lc) throw new Error("Couldn't find your league chat.");
+          await tauntReq("chatsend", { topic: lc.id, text });
+        } else {
+          const mem = (d.members || []).find((x) => String(x.teamId) === String(opp.teamId));
+          if (!mem) throw new Error(`Couldn't find ${oppTeam}'s manager in ESPN chat.`);
+          const dm = (d.topics || []).find((x) => x.type === "CHAT_DIRECT_MESSAGE" && x.members?.length === 1 && String(x.members[0].teamId) === String(opp.teamId));
+          if (dm) await tauntReq("chatsend", { topic: dm.id, text });
+          else await tauntReq("chatnew", { members: [mem.id], text });
+        }
+        markTaunt(key);
+        body.innerHTML = `<div class="tn-pop tn-done"><div class="tn-big">🔥</div><strong>Taunt sent${where === "dm" ? ` to ${esc(first || oppTeam)}` : " to league chat"}</strong><button type="button" class="linkish tn-back">‹ Back to touchdowns</button></div>`;
+        body.querySelector(".tn-back").addEventListener("click", () => { body.innerHTML = tdPopHtml(m); placePts(); });
+        placePts();
+      } catch (err) {
+        send.disabled = false; send.textContent = "Send taunt";
+        flash(`Couldn't send the taunt: ${esc(err.message)}`, "err", 5000);
+      }
+    });
+    placePts();
+  };
+  draw();
+  // Your opponent's first name, from ESPN chat's member list, to make it personal.
+  tauntReq("chat").then((d) => { const mem = (d.members || []).find((x) => String(x.teamId) === String(opp.teamId)); if (mem?.first && body.querySelector(".tn-pop:not(.tn-done)")) { const keep = body.querySelector(".tn-text")?.value; const wasDefault = keep === tauntLines(player, play, oppTeam, "", mine.score ?? 0, opp.score ?? 0)[0]; first = mem.first; draw(); if (!wasDefault && keep != null) body.querySelector(".tn-text").value = keep; } }).catch(() => {});
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("#pts-body [data-taunt]");
+  if (!b) return;
+  e.stopPropagation();
+  openTaunt(b);
 });
 
 function matchupDetail(m, withHead = true) {
@@ -7180,18 +7276,35 @@ document.addEventListener("click", (e) => {
 // aren't on here. With neither, it's a guess, and says "Maybe".
 const TULSA_TV = { CBS: { ch: "6", sub: "6.1 · CBS · News On 6" }, NBC: { ch: "2", sub: "2.1 · NBC · KJRH" }, ABC: { ch: "8", sub: "8.1 · ABC · KTUL" }, FOX: { ch: "23", sub: "23.1 · FOX · FOX23" } };
 const TULSA_TEAMS = ["KC", "DAL"];
+// The apps we have: NFL Sunday Ticket (on YouTube), Prime Video, Peacock and Netflix. (HBO Max and Disney+ don't
+// carry NFL games; ESPN and NFL Network aren't in any of them.)
+// Each app: its website, and on phones the link that opens the app itself (falls back to the website).
 const WATCH_APPS = [
-  [/prime/i, "Prime Video app", "https://www.amazon.com/primevideo"],
-  [/netflix/i, "Netflix app", "https://www.netflix.com/"],
-  [/youtube/i, "YouTube", "https://www.youtube.com/"],
-  [/peacock/i, "Peacock app", "https://www.peacocktv.com/"],
-  [/espn\+/i, "ESPN app", "https://www.espn.com/watch/"],
+  [/prime/i, "Prime Video", "https://www.primevideo.com/", "aiv://aiv/view"],
+  [/netflix/i, "Netflix", "https://www.netflix.com/", "nflx://www.netflix.com/browse"],
+  [/youtube/i, "YouTube", "https://www.youtube.com/", "youtube://"],
+  [/peacock|^nbc/i, "Peacock", "https://www.peacocktv.com/", ""],
 ];
+const SUNDAY_TICKET = { name: "Sunday Ticket", url: "https://tv.youtube.com/nfl", app: "youtube://" };
+// Phones: tapping an app button opens the app; if it hasn't opened after a moment (not installed), the website.
+const ON_PHONE = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+document.addEventListener("click", (e) => {
+  const a = e.target.closest?.("a.wt-ans.app[data-app]");
+  if (!a || !ON_PHONE) return;
+  e.preventDefault();
+  const web = a.href;
+  let left = false;
+  const gone = () => { left = true; };
+  document.addEventListener("visibilitychange", gone, { once: true });
+  addEventListener("pagehide", gone, { once: true });
+  location.href = a.dataset.app;
+  setTimeout(() => { document.removeEventListener("visibilitychange", gone); if (!left && document.visibilityState === "visible") window.open(web, "_blank", "noopener"); }, 1400);
+});
 const WATCH_CABLE = [[/^espn2?$/i, "ESPN"], [/^nfl ?(net|network)|^nfln$/i, "NFL Network"]];
 function watchInfo(broadcast) {
   const nets = String(broadcast || "").split(/\s*[/,]\s*/).filter(Boolean);
   const air = nets.map((n) => n.toUpperCase().replace(/^FOX.*/, "FOX").replace(/^CBS.*/, "CBS").replace(/^NBC.*/, "NBC").replace(/^ABC.*/, "ABC")).find((n) => TULSA_TV[n]);
-  const apps = nets.flatMap((n) => WATCH_APPS.filter(([re]) => re.test(n)).map(([, name, url]) => ({ name, url })));
+  const apps = nets.flatMap((n) => WATCH_APPS.filter(([re]) => re.test(n)).map(([, name, url, app]) => ({ name, url, app })));
   const cable = nets.flatMap((n) => WATCH_CABLE.filter(([re]) => re.test(n)).map(([, name]) => name));
   return { nets, air, apps, cable };
 }
@@ -7227,16 +7340,28 @@ async function openWatch() {
   };
 
   // One plain answer per game: the antenna channel, or the app / cable channel.
+  const antenna = (t, why) => `<div class="wt-ans air"><span class="wt-ico">${ic("broadcast")}</span><span class="wt-big">Channel ${t.ch}</span><span class="wt-sub">${esc(why ? `${why} · ${t.sub}` : t.sub)}</span></div>`;
+  const appBox = (a, sub) => `<a class="wt-ans app" href="${a.url}" target="_blank" rel="noopener" ${a.app ? `data-app="${esc(a.app)}"` : ""}><span class="wt-ico">${ic("device-mobile")}</span><span class="wt-big">${esc(a.name)}</span><span class="wt-sub">${esc(sub)}</span></a>`;
+  // Sunday afternoon CBS / FOX games are all on Sunday Ticket, except the ones on Tulsa TV, which Sunday Ticket
+  // blacks out: those get the antenna channel. A game is surely on Tulsa TV when it's the Chiefs or Cowboys, or
+  // the only game on that network at that time (the late national game). Any other one Tulsa happens to pick
+  // shows as blacked out in Sunday Ticket, so its box says which channel to turn to.
+  // NBC games: Peacock. Games not on Sunday Ticket and not in our apps (ABC, Thanksgiving / Saturday / Christmas
+  // CBS and FOX): the antenna channel.
+  const sundayAfternoon = (g) => { const d = new Date(g.date); return d.getDay() === 0 && d.getHours() < 18; };
   const where = (g) => {
     const { nets, air, apps, cable } = watchInfo(g.broadcast);
     const out = [];
     if (air) {
       const t = TULSA_TV[air], note = airNote(g, air);
-      if (note === "no") out.push(`<div class="wt-ans no"><span class="wt-big">Probably not on TV here</span><span class="wt-sub">Tulsa's Channel ${t.ch} is showing a different game</span></div>`);
-      else out.push(`<div class="wt-ans air ${note === "maybe" ? "maybe" : ""}"><span class="wt-ico">${ic("broadcast")}</span><span class="wt-big">${note === "maybe" ? "Maybe on " : ""}Channel ${t.ch}</span><span class="wt-sub">${esc(t.sub)}${note === "maybe" ? " · only one of these games airs here" : ""}</span></div>`);
+      if ((air === "CBS" || air === "FOX") && sundayAfternoon(g)) {
+        if (note === "yes") out.push(antenna(t, "Blacked out on Sunday Ticket in Tulsa"));
+        else out.push(appBox(SUNDAY_TICKET, `On YouTube · blacked out? It's on Channel ${t.ch}`));
+      } else if (air === "NBC" && apps.some((a) => a.name === "Peacock")) { /* Peacock below */ }
+      else out.push(antenna(t));
     }
-    for (const a of apps) out.push(`<a class="wt-ans app" href="${a.url}" target="_blank" rel="noopener"><span class="wt-ico">${ic("device-mobile")}</span><span class="wt-big">${esc(a.name)}</span><span class="wt-sub">Not on antenna TV</span></a>`);
-    if (!air) for (const c of cable) out.push(`<div class="wt-ans cable"><span class="wt-ico">${ic("tv")}</span><span class="wt-big">${esc(c)}</span><span class="wt-sub">Cable or a TV app, not on antenna TV</span></div>`);
+    for (const a of apps) out.push(appBox(a, "In the app"));
+    if (!air && !apps.length) for (const c of cable) out.push(`<div class="wt-ans cable"><span class="wt-ico">${ic("tv")}</span><span class="wt-big">${esc(c)}</span><span class="wt-sub">Not on antenna TV or in our apps</span></div>`);
     if (!out.length) out.push(`<div class="wt-ans"><span class="wt-big">${nets.length ? esc(nets.join(" / ")) : "Not announced yet"}</span></div>`);
     return out.join("");
   };
@@ -7268,8 +7393,9 @@ async function openWatch() {
     ${next.length ? `<h3 class="wt-sec">Coming up</h3>${nextHtml}` : ""}
     ${over.length ? `<h3 class="wt-sec over">Already over</h3>${over.map(gameHtml).join("")}` : ""}
     <div class="wt-always small">
-      <p><b>Tulsa antenna channels:</b> CBS is <b>6</b> · NBC is <b>2</b> · ABC is <b>8</b> · FOX is <b>23</b></p>
-      <p>Games on an app (like Prime Video or Netflix) or on ESPN alone aren't on antenna TV.</p>
+      <p><b>Antenna channels:</b> CBS is <b>6</b> · NBC is <b>2</b> · ABC is <b>8</b> · FOX is <b>23</b></p>
+      <p><b>Sunday afternoons:</b> watch on Sunday Ticket (YouTube). If a game says it's blacked out there, it's on Tulsa TV: use the antenna channel.</p>
+      <p><b>Thursday night:</b> Prime Video · <b>Sunday night:</b> Peacock</p>
     </div>`;
 }
 
