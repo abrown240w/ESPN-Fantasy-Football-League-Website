@@ -3094,3 +3094,98 @@ html.shell body.modal-open { overflow: hidden; }
 .er-row.open-slot .er-name { font-weight: 500; font-style: italic; }
 /* In the phone layout the page is already padded by the top bar, so things that stick under it stick at 0. */
 html.shell .stick-anchor, html.shell .er-tools { top: 0; }
+/* NFL standings: a heading never spills over the next column */
+.ns-table thead th.pt-player { white-space: normal; overflow: hidden; }
+
+/* NFL standings: playoff picture and bracket */
+.ns-table td.ns-big { font-weight: 800; }
+.nb-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(170px, .7fr) minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 8px; }
+.nb-sb { align-self: center; }
+@media (max-width: 899px) { .nb-grid { grid-template-columns: minmax(0, 1fr); } .nb-sb { order: 3; } }
+.nb-bye { display: flex; align-items: center; gap: 6px; font-size: .85rem; margin: 0 0 8px; padding: 6px 8px; border-radius: 8px; background: var(--surface-2); }
+.nb-bye .ic { width: 1em; height: 1em; color: var(--gold, #c08b00); }
+.nb-round { margin-bottom: 10px; }
+.nb-rlabel { font-size: .7rem; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 4px; }
+.nb-game { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-bottom: 6px; background: var(--surface); }
+.nb-game.live { border-color: var(--btn); }
+.nb-row { display: flex; align-items: center; gap: 6px; padding: 6px 9px; font-size: .9rem; }
+.nb-row + .nb-row { border-top: 1px solid var(--grid); }
+.nb-row .nfl-ic { width: 18px; height: 18px; }
+.nb-row.win strong, .nb-row.fav strong { font-weight: 800; }
+.nb-row.lose { opacity: .55; }
+.nb-row.fav .nb-p { color: var(--ink); font-weight: 800; }
+.nb-p { margin-left: auto; font-variant-numeric: tabular-nums; font-size: .82rem; color: var(--ink-2); }
+.nb-note { padding: 3px 9px 5px; font-size: .72rem; border-top: 1px solid var(--grid); }
+.nb-champ { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; padding: 8px; border-radius: 10px; background: var(--surface-2); text-align: center; }
+.nb-champ .ic { color: var(--gold, #c08b00); width: 1.1em; height: 1.1em; }
+.nb-champ .nfl-ic { width: 24px; height: 24px; }
+#ns-view { flex-wrap: nowrap; }
+#ns-view .nm-short { display: none; }
+@media (max-width: 640px) { #ns-view .nm-full { display: none; } #ns-view .nm-short { display: inline; } #ns-view button { padding-left: 10px; padding-right: 10px; } }
+@media (max-width: 640px) { .ns-pop > .filters { padding-right: 40px; } #ns-view button { padding: 6px 8px; font-size: .82rem; } }
+@media (max-width: 640px) { .ns-pop > .filters { padding-right: 34px; } #ns-view { flex-shrink: 0; } #ns-view button { padding: 6px 7px; font-size: .79rem; } }
+
+/* NFL bracket: seven columns (AFC rounds, Super Bowl, NFC rounds mirrored), lines drawn with CSS borders.
+   Every column is split into equal-height cells, so a game always sits centered between the two feeding it. */
+.nbx-scroll { overflow-x: auto; margin: 6px -4px 0; padding: 0 4px 6px; overscroll-behavior-x: contain; }
+.nbx { --cw: 150px; --sbw: 176px; --gap: 26px; --line: var(--axis); display: grid; grid-template-columns: repeat(3, var(--cw)) var(--sbw) repeat(3, var(--cw));
+  grid-template-rows: auto minmax(430px, auto); column-gap: var(--gap); min-width: calc(6 * var(--cw) + var(--sbw) + 6 * var(--gap)); }
+.nbx-head { grid-row: 1; font-size: .66rem; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); text-align: center; padding-bottom: 6px; white-space: nowrap; }
+.nbx-head.sb { color: var(--ink); }
+.nbx-col { grid-row: 2; display: flex; flex-direction: column; }
+.nbx-pair { flex: 1; display: flex; flex-direction: column; position: relative; }
+.nbx-cell { flex: 1; display: flex; align-items: center; padding: 4px 0; }
+.nbx-card { position: relative; width: 100%; }
+.nbx .nb-game { margin: 0; }
+.nbx .nb-row { padding: 5px 7px; font-size: .82rem; gap: 5px; }
+.nbx .nb-row .muted.small { font-size: .68rem; }
+.nbx .nb-row .nfl-ic { width: 16px; height: 16px; }
+.nbx .nb-game.bye .nb-note { font-size: .66rem; }
+/* The bracket lines: a ] joining each pair to the next round (mirrored on the right), and a short line into each
+   game that's fed from a previous round. */
+.nbx-pair.two::after { content: ""; position: absolute; top: 25%; bottom: 25%; width: calc(var(--gap) / 2); border: 2px solid var(--line); pointer-events: none; }
+.nbx-col.l .nbx-pair.two::after { right: calc(var(--gap) / -2); border-left: 0; border-radius: 0 6px 6px 0; }
+.nbx-col.r .nbx-pair.two::after { left: calc(var(--gap) / -2); border-right: 0; border-radius: 6px 0 0 6px; }
+.nbx-col.feed .nbx-card::before { content: ""; position: absolute; top: 50%; width: calc(var(--gap) / 2); border-top: 2px solid var(--line); pointer-events: none; }
+.nbx-col.l.feed .nbx-card::before { left: calc(var(--gap) / -2); }
+.nbx-col.r.feed .nbx-card::before { right: calc(var(--gap) / -2); }
+.nbx-col.nbx-ch.l .nbx-card::after, .nbx-col.nbx-ch.r .nbx-card::after { content: ""; position: absolute; top: 50%; width: calc(var(--gap) / 2); border-top: 2px solid var(--line); pointer-events: none; }
+.nbx-col.nbx-ch.l .nbx-card::after { right: calc(var(--gap) / -2); }
+.nbx-col.nbx-ch.r .nbx-card::after { left: calc(var(--gap) / -2); }
+.nbx-col.nbx-sb .nbx-card::before, .nbx-col.nbx-sb .nbx-card::after { content: ""; position: absolute; top: 50%; width: calc(var(--gap) / 2); border-top: 2px solid var(--line); pointer-events: none; }
+.nbx-col.nbx-sb .nbx-card::before { left: calc(var(--gap) / -2); }
+.nbx-col.nbx-sb .nbx-card::after { right: calc(var(--gap) / -2); }
+.nbx-sb .nb-game { border-width: 2px; border-color: var(--gold, #c08b00); }
+.nbx-sb .nb-row { font-size: .9rem; padding: 7px 9px; }
+/* The champion sits under the Super Bowl game without moving it off center (the lines meet the game itself). */
+.nbx-sb .nb-champ { position: absolute; left: 0; right: 0; top: calc(100% + 10px); flex-direction: column; gap: 2px; }
+.nbx-hint { display: none; }
+@media (max-width: 999px) { .nbx-hint { display: inline; } }
+.modal-card.dvp-card.nb-wide { width: min(1320px, 100%); }
+.nbx { --cw: 164px; --sbw: 176px; --gap: 20px; }
+.nbx .nb-row { gap: 4px; padding: 5px 6px; white-space: nowrap; }
+.nbx .nb-row .muted.small { font-size: .62rem; white-space: nowrap; }
+.nbx .nb-row strong { white-space: nowrap; }
+
+/* Where to watch (Tulsa): one big, plain answer per game */
+.wt-how { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: .9rem; margin-bottom: 6px; }
+.wt-how .ic { width: 1em; height: 1em; vertical-align: -2px; }
+.wt-sec { font-size: .78rem; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 16px 0 6px; display: flex; align-items: center; gap: 6px; }
+.wt-sec.live { color: #c8102e; }
+.wt-sec .ic { width: 1.1em; height: 1.1em; }
+.wt-game { display: block; padding: 10px 12px; }
+.wt-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.wt-game.over { opacity: .7; padding: 8px 12px; }
+.wt-where { display: grid; gap: 6px; margin-top: 8px; }
+.wt-ans { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); text-decoration: none; }
+.wt-ans .wt-ico { grid-row: span 2; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--surface-2); }
+.wt-ans .wt-ico .ic { width: 22px; height: 22px; }
+.wt-ans .wt-big { font-size: 1.15rem; font-weight: 800; line-height: 1.15; }
+.wt-ans .wt-sub { font-size: .74rem; color: var(--muted); }
+.wt-ans.air { border-color: #16a34a; background: rgba(22,163,74,.08); }
+.wt-ans.air .wt-ico { background: #16a34a; color: #fff; }
+.wt-ans.air.maybe { border-style: dashed; background: transparent; }
+.wt-ans.air.maybe .wt-ico { background: var(--surface-2); color: #16a34a; }
+.wt-ans.app .wt-ico, .wt-ans.cable .wt-ico { color: var(--accent-ink); }
+.wt-ans.no { grid-template-columns: 1fr; border-style: dashed; background: transparent; }
+.wt-ans.no .wt-big { font-size: .95rem; color: var(--ink-2); }
