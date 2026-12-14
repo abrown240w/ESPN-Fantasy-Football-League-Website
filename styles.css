@@ -3210,3 +3210,45 @@ html.shell .stick-anchor, html.shell .er-tools { top: 0; }
 .tn-note { margin: 0; }
 .tn-done { justify-items: center; text-align: center; padding: 8px 0; }
 .tn-done .tn-big { font-size: 2.2rem; line-height: 1; }
+
+/* Matchup bench: each player's position, small */
+.mx-bpos { margin-left: 4px; font-size: .6rem; font-weight: 700; color: var(--muted); letter-spacing: .02em; vertical-align: 1px; }
+/* Phone scoreboard chips: win chance under each score */
+.mb-sc { display: inline-grid; justify-items: center; line-height: 1.05; }
+.mb-sc i { font-style: normal; font-size: .6rem; font-weight: 600; color: var(--muted); }
+/* Schedule: possible playoff opponents */
+.po-row { align-items: flex-start; }
+.po-opps { display: flex; flex-wrap: wrap; gap: 6px; }
+.po-opp { display: inline-grid; grid-template-columns: auto auto; grid-template-rows: auto auto; column-gap: 6px; align-items: center; padding: 5px 9px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: .82rem; cursor: pointer; }
+.po-opp img { grid-row: span 2; }
+.po-opp b { font-weight: 700; white-space: nowrap; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.po-opp span { font-size: .66rem; color: var(--muted); grid-column: 2; }
+.po-opp i { font-style: normal; font-weight: 800; font-size: .8rem; grid-column: 3; grid-row: 1 / span 2; padding-left: 6px; }
+.po-opp.bye { grid-template-columns: auto auto; cursor: default; }
+.po-opp.bye b, .po-opp.bye span { grid-column: 1; }
+.po-opp.bye i { grid-column: 2; }
+/* Playoff games: clickable, and the popup */
+.bk-game.pg-open { cursor: pointer; }
+.bk-game.pg-open:hover { box-shadow: 0 0 0 2px var(--btn); }
+.pg-tabs { margin: 0 0 10px; }
+.pg-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.pg-team { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pg-team.right { flex-direction: row-reverse; text-align: right; }
+.pg-team strong { display: block; font-size: .92rem; }
+.pg-tot { font-size: 1.3rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.pg-gain { margin: 8px 0; }
+.pg-new { display: inline-block; margin-left: 4px; font-size: .55rem; font-weight: 800; padding: 0 4px; border-radius: 4px; background: #16a34a; color: #fff; vertical-align: 1px; }
+.pg-rows { border-top: 1px solid var(--grid); }
+.pg-row { display: grid; grid-template-columns: minmax(0, 1fr) 46px minmax(0, 1fr); border-bottom: 1px solid var(--grid); }
+.pg-slot { display: flex; align-items: center; justify-content: center; background: var(--surface-2); font-size: .72rem; font-weight: 700; color: var(--ink-2); }
+.pg-side { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 8px; min-width: 0; }
+.pg-side.right { flex-direction: row-reverse; text-align: right; }
+.pg-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .86rem; }
+.pg-side b { font-variant-numeric: tabular-nums; }
+
+/* Schedule: playoff opponents as filter chips, the chosen one's breakdown underneath */
+button.po-opp { font: inherit; color: var(--ink); text-align: left; }
+.po-opp.on { border-color: var(--btn); box-shadow: inset 0 0 0 1px var(--btn); background: var(--surface-2); }
+.sch-row.po-detail { border-top: 0; padding-top: 2px; }
+/* Playoff matchup popup: bench rows */
+.pg-row.bench .pg-nm { color: var(--ink-2); }

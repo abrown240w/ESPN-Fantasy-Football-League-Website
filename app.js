@@ -941,9 +941,11 @@ function renderMatchupsPhone(el, label) {
   const pre = (m) => st === "upcoming" || (!m.home.score && !m.away.score);
   const val = (sd, m) => (pre(m) ? f1(sd.proj) : f2(sd.score));
   const games = w.matchups.filter((m) => m.away);
+  // A score with its win chance underneath (none once the week is final).
+  const sc = (v, wp) => (st === "final" || wp == null ? `<b>${v}</b>` : `<span class="mb-sc"><b>${v}</b><i>${pct(wp)}</i></span>`);
   const chip = (m) => (m.id === cur
     ? `<button type="button" class="mb-chip on" data-mb="${m.id}">${logoImg(team(m.home.teamId), 22)}<span class="vs">vs</span>${logoImg(team(m.away.teamId), 22)}</button>`
-    : `<button type="button" class="mb-chip ${pre(m) ? "proj" : ""}" data-mb="${m.id}" ${pre(m) ? `title="Projected"` : ""}>${logoImg(team(m.home.teamId), 20)}<b>${val(m.home, m)}</b><span class="vs">vs</span><b>${val(m.away, m)}</b>${logoImg(team(m.away.teamId), 20)}</button>`);
+    : `<button type="button" class="mb-chip ${pre(m) ? "proj" : ""}" data-mb="${m.id}" ${pre(m) ? `title="Projected"` : ""}>${logoImg(team(m.home.teamId), 20)}${sc(val(m.home, m), m.wp)}<span class="vs">vs</span>${sc(val(m.away, m), 1 - m.wp)}${logoImg(team(m.away.teamId), 20)}</button>`);
   const bar = `<div class="mu-bar" id="mu-bar">${muOrder().map((id) => (id === "league" ? `<button type="button" class="mb-chip lg ${cur === "league" ? "on" : ""}" data-mb="league">${ic("calendar")} League scores</button>` : chip(games.find((m) => m.id === id)))).join("")}</div>`;
   const sel = games.find((m) => m.id === cur);
   el.innerHTML = `${bar}<div class="mu-detail" id="mu-body">${sel ? matchupDetail(sel, true) : leagueSummary()}</div>
@@ -1724,20 +1726,20 @@ function matchupDetail(m, withHead = true) {
   ensureGameStatus(); // NFL scores, clocks, possession and red zone for this week
   // One player's half of a row, ESPN-style: name / game line / stat line, with points and projection
   // on the inside edge. The right-hand team is mirrored.
-  const side = (p, right) => {
+  const side = (p, right, bench = false) => {
     if (!p) return `<div class="mx-side ${right ? "right" : ""} empty"><span class="muted small">Empty</span></div>`;
     const pts = p.played ? ptsLink(p.id, state.week.sp, f1(p.actual)) : st === "final" ? f1(p.actual) : "–";
     const oprk = p.opp?.rank ? ` <span class="mx-oprk">${oprkChip(p)}</span>` : "";
     return `<div class="mx-side ${right ? "right" : ""} ${gsState(p)}">
       <div class="mx-info">
-        <div class="mx-name">${plinkNm(p)}${injBadge(p)}</div>
+        <div class="mx-name">${plinkNm(p)}${(bench || FLEX_SLOTS.has(p.slotId) || p.slotId === 7) && p.pos ? `<span class="mx-bpos">${esc(p.pos)}</span>` : ""}${injBadge(p)}</div>
         <div class="mx-game">${gameLineHtml(p)}${oprk}</div>
         <div class="mx-stats" ${p.short ? `title="${esc(p.line)}"` : ""}>${p.short ? esc(p.short) : "&nbsp;"}</div>
       </div>
       <div class="mx-pts"><div class="mx-score">${pts}</div><div class="mx-proj">${projHtml(p)}</div></div>
     </div>`;
   };
-  const row = ([h, slot, a], bench) => `<div class="mx-row ${bench ? "bench" : ""}">${side(h, false)}<div class="mx-slot">${slot || ""}</div>${side(a, true)}</div>`;
+  const row = ([h, slot, a], bench) => `<div class="mx-row ${bench ? "bench" : ""}">${side(h, false, bench)}<div class="mx-slot">${slot || ""}</div>${side(a, true, bench)}</div>`;
   // Bench and IR paired separately (bench with bench, IR with IR), each labeled for what it is.
   const pairUp = (pick, label) => {
     const h = home.bench.filter(pick), a = away.bench.filter(pick);
@@ -3038,7 +3040,9 @@ function schedOutlook() {
       return { home: String(m.home.teamId), away: String(m.away.teamId), h, a, wp };
     }),
   }));
-  return { weeks: out, teamWeek };
+  // The win chance for any two expected scores in week wk (playoff pairings on the Schedule tab).
+  const wpOf = (hp, ap, wk) => Math.max(0.03, Math.min(0.97, normCdf((hp - ap) / (Math.SQRT2 * MODEL.spread * lgSd * (1 + MODEL.growth * Math.max(0, wk - (weeks[0] ?? b.current)))))));
+  return { weeks: out, teamWeek, wpOf };
 }
 const schCls = (wp) => (wp >= 0.6 ? "easy" : wp <= 0.4 ? "tough" : "");
 function renderSchedule() {
@@ -3092,9 +3096,36 @@ function renderSchedule() {
   }).join("");
   const expW = (list) => sum(list.filter((x) => !x.bye), (x) => x.wp);
   const t = team(sel), left = mine(sel).filter((x) => !x.bye);
+  // The playoff weeks: who this team could face (each opponent's chance, from the simulated seasons that also
+  // give the final standings), or the real pairing once ESPN has set it.
+  const tierName = { W: "Playoffs", P: "Placement", C: "Consolation" }, tierOf = { WINNERS_BRACKET: "W", WINNERS_CONSOLATION_LADDER: "P", LOSERS_CONSOLATION_LADDER: "C" };
+  const OP = finishOutlook()?.now?.[sel]?.opps || [];
+  const realPo = (wk) => b.schedule.find((m) => m.matchupPeriodId === wk && m.playoffTierType && m.playoffTierType !== "NONE" && (String(m.home.teamId) === sel || String(m.away?.teamId) === sel));
+  // Tap an opponent to see that game broken down like the weeks above (the likeliest one to start with).
+  const pick = (state.schedPo ||= {});
+  const poRows = OP.map(({ wk, list }) => {
+    const real = realPo(wk);
+    const items = real ? [{ tier: tierOf[real.playoffTierType] || "W", opp: real.away ? String(String(real.home.teamId) === sel ? real.away.teamId : real.home.teamId) : "bye", p: 1, set: true }] : list.slice(0, 4);
+    const key = `${sel}|${wk}`, chosen = items.find((x) => x.opp === pick[key]) || items[0];
+    const chip = (x) => `<button type="button" class="po-opp ${x.opp === "bye" ? "bye" : ""} ${x === chosen ? "on" : ""}" data-poopp="${wk}|${x.opp}">${x.opp === "bye" ? "" : logoImg(team(x.opp), 22)}<b>${x.opp === "bye" ? "Bye" : esc(team(x.opp).name)}</b><span>${tierName[x.tier]}</span><i>${x.set ? "Set" : oddsPct(x.p)}</i></button>`;
+    let detail = "";
+    if (chosen && chosen.opp === "bye") detail = `<div class="sch-row po-detail"><span class="sch-wk"></span><span class="muted small">A bye that week: nothing to play.</span></div>`;
+    else if (chosen) {
+      const me = O.teamWeek(sel, wk), them = O.teamWeek(chosen.opp, wk), wp = O.wpOf(me.pts, them.pts, wk), o = team(chosen.opp);
+      detail = `<div class="sch-row po-detail">
+        <span class="sch-wk"></span>
+        <span class="sch-opp" data-tpop="${chosen.opp}">${logoImg(o, 26)}<span><strong>${esc(o.name)}</strong><span class="muted small">${recordStr(o)} · ${tierName[chosen.tier]}</span></span></span>
+        <span class="sch-proj"><strong>${f1(me.pts)}</strong> – ${f1(them.pts)}</span>
+        <span class="sch-wp ${schCls(wp)}">${pct(wp)}</span>
+        <span class="sch-miss small">${me.missing.length ? `<span class="neg">Without:</span> ${missTxt(me.missing)}` : ""}${me.missing.length && them.missing.length ? "<br>" : ""}${them.missing.length ? `<span class="pos">They're without:</span> ${missTxt(them.missing)}` : ""}${!me.missing.length && !them.missing.length ? `<span class="muted">Everyone expected to play</span>` : ""}</span>
+      </div>`;
+    }
+    return `<div class="sch-row po-row"><span class="sch-wk">Wk ${wk}</span><span class="po-opps">${items.map(chip).join("") || `<span class="muted small">–</span>`}</span></div>${detail}`;
+  }).join("");
+  const poSection = poRows ? `<div class="sch-sub">Playoff weeks <span class="muted">· possible opponents and the chance of each</span></div>${poRows}` : "";
   el.innerHTML = `<div class="section-head"><h2>Schedule</h2><label class="small muted sch-pick">Team <select id="sch-team">${ids.map((id) => `<option value="${id}" ${id === sel ? "selected" : ""}>${esc(team(id).name)}</option>`).join("")}</select></label></div>
     <div class="card sch-card"><div class="sch-head">${logoImg(t, 34)}<div><strong>${esc(t.name)}</strong><div class="muted small">${recordStr(t)} · about ${f1(expW(left))} more wins expected in ${left.length} game${left.length === 1 ? "" : "s"}</div></div></div>
-      <div class="sch-list">${pastRows ? `<div class="sch-sub">Played</div>${pastRows}` : ""}${detail ? `<div class="sch-sub">Still to play <span class="muted">· projected</span></div>${detail}` : `<p class="muted small">The regular season is over.</p>`}</div></div>
+      <div class="sch-list">${pastRows ? `<div class="sch-sub">Played</div>${pastRows}` : ""}${detail ? `<div class="sch-sub">Still to play <span class="muted">· projected</span></div>${detail}` : `<p class="muted small">The regular season is over.</p>`}${poSection}</div></div>
     <div class="section-head"><h2>Every team, week by week</h2></div>
     <div class="table-wrap sch-grid-wrap"><table class="data sch-grid"><thead><tr><th>Team</th>${pastWeeks.map((wk) => `<th class="num sch-done-h">Wk ${wk}</th>`).join("")}${O.weeks.map(({ wk }) => `<th class="num">Wk ${wk}</th>`).join("")}<th class="num" title="Expected wins over the rest of the regular season">Exp. W</th></tr></thead>
       <tbody>${rows.sort((x, y) => (team(y.id).wins + expW(y.list)) - (team(x.id).wins + expW(x.list))).map(({ id, list, done }) => `<tr class="${myRow(id)} ${id === sel ? "sch-sel" : ""}" data-schteam="${id}"><td><div class="team-cell">${logoImg(team(id), 24)}<strong>${esc(team(id).name)}</strong></div></td>
@@ -3103,6 +3134,11 @@ function renderSchedule() {
         <td class="num"><strong>${f1(expW(list))}</strong></td></tr>`).join("")}</tbody></table></div>
     <p class="muted small">Expected scores come from the best lineup each team can field that week: each player counts 70% ESPN's projection for that week and 30% his points per game this season, adjusted for how that NFL opponent defends his position. Players on bye count zero, and injured players count zero until the week the Injury Report expects them back.</p>`;
   $("sch-team").addEventListener("change", (e) => { state.schedTeam = e.target.value; renderSchedule(); });
+  el.querySelectorAll("[data-poopp]").forEach((btn) => btn.addEventListener("click", () => {
+    const [wk, opp] = btn.dataset.poopp.split("|");
+    state.schedPo[`${sel}|${wk}`] = opp;
+    keepState(el, renderSchedule);
+  }));
   el.querySelectorAll("[data-schgame]").forEach((r) => r.addEventListener("click", async (e) => {
     if (e.target.closest("[data-tpop]")) return;
     const [wk, mid] = r.dataset.schgame.split(":").map(Number);
@@ -3242,15 +3278,79 @@ function bracketParts(B) {
       : `<span class="bk-r small ${g.winner === id ? "bk-fav" : "muted"}">${pct(side === "a" ? g.p : 1 - g.p)}</span>`;
     return `<div class="bk-team ${myRow(id)} ${won ? "won" : ""} ${lost ? "lost" : ""}" data-tpop="${id}"><span class="bk-seed">${B.seedOf[id] || ""}</span>${logoImg(t, 20)}<span class="bk-nm">${esc(t.name)}</span>${right}</div>`;
   };
-  const box = (g) => `<div class="bk-game ${g.bye ? "is-bye" : ""} ${g.projected && !g.bye ? "proj" : ""}">${line(g.a, g, "a")}${g.bye ? "" : line(g.c, g, "c")}${g.live ? `<span class="badge live bk-live">LIVE</span>` : ""}</div>`;
-  const cols = B.champ.map((rd, r) => `<div class="bk-col"><div class="bk-h">${label(r)}<span class="muted small"> · Wk ${rd.wk}</span></div><div class="bk-games">${rd.games.map(box).join("")}</div></div>`).join("");
+  const box = (g, wk) => `<div class="bk-game ${g.bye ? "is-bye" : ""} ${g.projected && !g.bye ? "proj" : ""} ${!g.bye && g.a && g.c && wk ? "pg-open" : ""}" ${!g.bye && g.a && g.c && wk ? `data-pogame="${wk}|${g.a}|${g.c}" title="Open this matchup"` : ""}>${line(g.a, g, "a")}${g.bye ? "" : line(g.c, g, "c")}${g.live ? `<span class="badge live bk-live">LIVE</span>` : ""}</div>`;
+  const cols = B.champ.map((rd, r) => `<div class="bk-col"><div class="bk-h">${label(r)}<span class="muted small"> · Wk ${rd.wk}</span></div><div class="bk-games">${rd.games.map((g) => box(g, rd.wk)).join("")}</div></div>`).join("");
   const done = B.champ.at(-1).games[0]?.final;
   const champ = B.champion ? `<div class="bk-col bk-champ"><div class="bk-h">${done ? "Champion" : "Projected champion"}</div><div class="bk-games"><div class="bk-trophy">${done || poPreview ? confetti() : ""}${ic("trophy")}${logoImg(team(B.champion), 40)}<strong>${esc(team(B.champion).name)}</strong><span class="muted small">${esc(team(B.champion).owner)}</span></div></div></div>` : "";
   // Ladders: one column per week, games stacked.
-  const ladderCols = (rounds) => `<div class="bk-wrap"><div class="bk bk-ladder">${rounds.map((rd) => `<div class="bk-col"><div class="bk-h">Week ${rd.wk}</div><div class="bk-games top">${rd.games.map(box).join("")}</div></div>`).join("")}</div></div>`;
+  const ladderCols = (rounds) => `<div class="bk-wrap"><div class="bk bk-ladder">${rounds.map((rd) => `<div class="bk-col"><div class="bk-h">Week ${rd.wk}</div><div class="bk-games top">${rd.games.map((g) => box(g, rd.wk)).join("")}</div></div>`).join("")}</div></div>`;
   const bubble = B.bubble.length ? `<p class="small bk-bubble"><span class="muted">On the bubble:</span> ${B.bubble.map((id) => `<span data-tpop="${id}">${esc(team(id).name)} <span class="muted">${oddsPct(B.chance[id] || 0)}</span></span>`).join(" · ")}</p>` : "";
   return { champ: `<div class="bk-wrap"><div class="bk">${cols}${champ}</div></div>`, bubble, ladder: ladderCols };
 }
+
+// ---------- A playoff game: the matchup, and both teams' best possible lineups ----------
+// Opened from a game on the Playoffs tab (or the Bracket popup). "Matchup" is the real matchup this week, or for a
+// later week the lineups as they're set now; "Best possible" puts each team's highest-projected eligible players
+// in every spot (ESPN's projections for that week), with how much that would add and the win chance.
+function openPoGame(wk, a, c) {
+  const b = state.base, cur = state.weekCache?.[b.current] || state.week;
+  const real = state.week?.week === wk ? state.week.matchups.find((m) => m.away && [String(m.home.teamId), String(m.away.teamId)].sort().join() === [a, c].sort().join()) : null;
+  const sps = playoffPeriods().filter((x) => x.wk === wk).map((x) => x.sp);
+  const M = strengthModel();
+  let view = "now";
+  showModal(`<div class="pm-head"><h2 id="pl-modal-title">${ic("trophy")} Week ${wk}</h2></div>
+    <div class="seg pg-tabs" role="group"><button type="button" data-v="now" class="active">${real ? "Matchup" : "Lineups as set"}</button><button type="button" data-v="best">Best possible lineups</button></div><div class="pg-body"></div>`);
+  $("pl-modal").querySelector(".modal-card").classList.add("pm-full");
+  const body = $("pl-modal-body").querySelector(".pg-body");
+  const draw = () => {
+    if (!body.isConnected) return;
+    if (view === "now" && real) { body.innerHTML = matchupDetail(real, true); return; }
+    const onThisWeek = sps.includes(state.week?.sp) && state.week?.week === wk;
+    const WK = onThisWeek ? null : ensureWeekly(() => draw());
+    if (!onThisWeek && !WK) { body.innerHTML = `<div class="loading small"><span class="spinner"></span> Loading projections…</div>`; return; }
+    // Each player's projection for that week (both NFL weeks if a round lasts two).
+    const projOf = (p) => (onThisWeek ? p.proj ?? 0 : sum(sps, (sp) => WK.players?.[p.id]?.j?.[sp] ?? 0));
+    const sideOf = (id) => (real ? state.week : cur).sides.find((s) => String(s.teamId) === String(id));
+    const set = (id) => (sideOf(id)?.players || []).filter((p) => p.slotId !== BENCH && p.slotId !== IR).map((p) => ({ slot: p.slotId, p }));
+    const best = (id) => optimalLineup(sideOf(id)?.players || [], b.slotCounts, projOf).lineup;
+    const A = view === "best" ? best(a) : set(a), C = view === "best" ? best(c) : set(c);
+    const tot = (L) => sum(L, (x) => projOf(x.p));
+    const tA = tot(A), tC = tot(C), wpA = normCdf((tA - tC) / (M.spread(wk) * Math.SQRT2));
+    const setIds = (id) => new Set(set(id).map((x) => String(x.p.id)));
+    const sA = setIds(a), sC = setIds(c);
+    const slots = [...new Set([...A, ...C].map((x) => x.slot))].sort((x, y) => SLOT_DISPLAY.indexOf(x) - SLOT_DISPLAY.indexOf(y));
+    const cell = (x, right, starting) => !x ? `<div class="pg-side ${right ? "right" : ""} muted small">Empty</div>`
+      : `<div class="pg-side ${right ? "right" : ""}"><span class="pg-nm">${plinkNm(x.p, false)}<span class="mx-bpos">${esc(x.p.pos || "")}</span>${view === "best" && !starting.has(String(x.p.id)) ? `<span class="pg-new" title="Not in the lineup as set now">NEW</span>` : ""}${injBadge(x.p)}</span><b>${f1(projOf(x.p))}</b></div>`;
+    const rows = slots.flatMap((s) => {
+      const l = A.filter((x) => x.slot === s), rr = C.filter((x) => x.slot === s);
+      return Array.from({ length: Math.max(l.length, rr.length) }, (_, i) => `<div class="pg-row">${cell(l[i], false, sA)}<div class="pg-slot">${esc(SLOT[s] || "")}</div>${cell(rr[i], true, sC)}</div>`);
+    }).join("");
+    const head = (id, total, wp, right) => `<div class="pg-team ${right ? "right" : ""}">${logoImg(team(id), 36)}<div><strong>${esc(team(id).name)}</strong><div class="pg-tot">${f1(total)} <span class="muted small">proj</span></div><div class="small">${pct(wp)} to win</div></div></div>`;
+    const gain = view === "best" ? `<p class="small muted pg-gain">Over the lineups as set now: ${esc(team(a).abbrev || team(a).name)} ${f1(tA - tot(set(a))) > 0 ? "+" : ""}${f1(tA - tot(set(a)))}, ${esc(team(c).abbrev || team(c).name)} ${f1(tC - tot(set(c))) > 0 ? "+" : ""}${f1(tC - tot(set(c)))}. <span class="pg-new">NEW</span> = not in the lineup as set now.</p>` : `<p class="small muted pg-gain">The lineups each team has set right now, with ESPN's projections for week ${wk}.</p>`;
+    // Benches: everyone not in the lineup shown (best projection first), then IR, paired side by side.
+    const rest = (id, L) => { const on = new Set(L.map((x) => String(x.p.id))); return (sideOf(id)?.players || []).filter((pl) => !on.has(String(pl.id))); };
+    const pairList = (la, lc, label) => Array.from({ length: Math.max(la.length, lc.length) }, (_, i) => `<div class="pg-row bench">${la[i] ? cell({ p: la[i] }, false, new Set([String(la[i].id)])) : `<div class="pg-side"></div>`}<div class="pg-slot">${label}</div>${lc[i] ? cell({ p: lc[i] }, true, new Set([String(lc[i].id)])) : `<div class="pg-side right"></div>`}</div>`).join("");
+    const byProj = (x, y) => projOf(y) - projOf(x);
+    const rA = rest(a, A), rC = rest(c, C);
+    const bench = pairList(rA.filter((pl) => pl.slotId !== IR).sort(byProj), rC.filter((pl) => pl.slotId !== IR).sort(byProj), "BE");
+    const ir = pairList(rA.filter((pl) => pl.slotId === IR), rC.filter((pl) => pl.slotId === IR), "IR");
+    body.innerHTML = `<div class="pg-head">${head(a, tA, wpA, false)}<span class="muted">vs</span>${head(c, tC, 1 - wpA, true)}</div>${gain}<div class="pg-rows">${rows}</div>
+      ${bench ? `<div class="mx-bench-head">Bench</div><div class="pg-rows">${bench}</div>` : ""}${ir ? `<div class="mx-bench-head">IR</div><div class="pg-rows">${ir}</div>` : ""}`;
+  };
+  $("pl-modal-body").querySelectorAll(".pg-tabs button").forEach((btn) => btn.addEventListener("click", () => {
+    view = btn.dataset.v;
+    $("pl-modal-body").querySelectorAll(".pg-tabs button").forEach((x) => x.classList.toggle("active", x === btn));
+    draw();
+  }));
+  draw();
+}
+document.addEventListener("click", (e) => {
+  const g = e.target.closest?.("[data-pogame]");
+  if (!g || e.target.closest("a, [data-gotab]")) return;
+  e.stopPropagation();
+  const [wk, a, c] = g.dataset.pogame.split("|");
+  openPoGame(Number(wk), a, c);
+}, true);
 
 // ---------- Final standings outlook (Playoffs tab) ----------
 // Plays out the rest of the season many times: the regular season, the playoff bracket and both consolation
@@ -3281,6 +3381,9 @@ function simulateFinish(cutoff, runs = 2000) {
   const weeks = Array.from({ length: Math.max(rounds, listed.length) }, (_, r) => listed[r] ?? b.regWeeks + r + 1);
   const reg = b.schedule.filter((m) => m.matchupPeriodId <= b.regWeeks && m.away);
   const counts = Object.fromEntries(ids.map((id) => [id, new Array(N).fill(0)]));
+  // Who each team plays in each playoff week (W = championship bracket, P = placement games, C = consolation).
+  const opps = Object.fromEntries(ids.map((id) => [id, weeks.map(() => ({}))]));
+  const rec = (id, r, k) => { if (opps[id]?.[r]) opps[id][r][k] = (opps[id][r][k] || 0) + 1; };
   for (let n = 0; n < runs; n++) {
     // Regular season: record, then points for (the leagues' tiebreaker).
     const w = Object.fromEntries(ids.map((id) => [id, 0])), pf = Object.fromEntries(ids.map((id) => [id, 0]));
@@ -3303,7 +3406,8 @@ function simulateFinish(cutoff, runs = 2000) {
       knocked[r] = [];
       for (let i = 0; i < slots.length; i += 2) {
         const a = slots[i], c = slots[i + 1];
-        if (!a || !c) { next.push(a || c); continue; }
+        if (!a || !c) { if (a || c) rec(a || c, r, "W:bye"); next.push(a || c); continue; }
+        rec(a, r, `W:${c}`); rec(c, r, `W:${a}`);
         const win = play("WINNERS_BRACKET", weeks[r], a, c);
         next.push(win); knocked[r].push(win === a ? c : a);
       }
@@ -3325,8 +3429,10 @@ function simulateFinish(cutoff, runs = 2000) {
         }
         last = {};
         places = [];
+        const T = tier === "WINNERS_CONSOLATION_LADDER" ? "P" : "C";
         for (const [a, c] of pairs) {
-          if (!c) { wins[a]++; places.push(a); continue; }
+          if (!c) { rec(a, r, `${T}:bye`); wins[a]++; places.push(a); continue; }
+          rec(a, r, `${T}:${c}`); rec(c, r, `${T}:${a}`);
           const win = play(tier, weeks[r], a, c);
           wins[win]++;
           places.push(win, win === a ? c : a);
@@ -3345,7 +3451,8 @@ function simulateFinish(cutoff, runs = 2000) {
     const c = counts[id].map((x) => x / runs), exp = c.reduce((s, p, i) => s + p * (i + 1), 0);
     let acc = 0, lo = N, hi = 1;
     c.forEach((p, i) => { acc += p; if (acc >= 0.1 && lo === N) lo = i + 1; if (acc >= 0.9 && hi === 1) hi = i + 1; }); // 10th–90th percentile
-    return [id, { dist: c, exp, best: Math.min(lo, hi), worst: Math.max(lo, hi), likely: c.indexOf(Math.max(...c)) + 1, title: c[0] }];
+    const po = weeks.map((wk, r) => ({ wk, list: Object.entries(opps[id][r]).map(([k, n]) => ({ tier: k.split(":")[0], opp: k.split(":")[1], p: n / runs })).sort((x, y) => y.p - x.p) }));
+    return [id, { dist: c, exp, best: Math.min(lo, hi), worst: Math.max(lo, hi), likely: c.indexOf(Math.max(...c)) + 1, title: c[0], opps: po }];
   }));
 }
 function finishOutlook() {
@@ -7413,9 +7520,11 @@ async function fetchNflStandings() {
         const s = Object.fromEntries((e.stats || []).map((x) => [x.name, x]));
         const v = (k) => s[k]?.value, dv2 = (k) => s[k]?.displayValue;
         return { abbr: e.team.abbreviation, name: e.team.displayName, nick: e.team.name || e.team.shortDisplayName, w: v("wins") || 0, l: v("losses") || 0, t: v("ties") || 0,
-          pct: dv2("winPercent"), seed: v("playoffSeed") || null, div: dv2("divisionRecord"), conf: dv2("vs. Conf."), home: dv2("Home"), road: dv2("Road"), strk: dv2("streak"),
+          pct: dv2("winPercent"), pctV: v("winPercent") ?? 0, seed: v("playoffSeed") || null, div: dv2("divisionRecord"), conf: dv2("vs. Conf."), home: dv2("Home"), road: dv2("Road"), strk: dv2("streak"),
           pf: v("pointsFor") || 0, pa: v("pointsAgainst") || 0, diff: v("differential") ?? (v("pointsFor") || 0) - (v("pointsAgainst") || 0), gb: dv2("gamesBehind") };
-      }),
+      // ESPN lists a division's teams in no particular order: best record first, ties by ESPN's playoff seed
+      // (which already applies the NFL's tiebreakers).
+      }).sort((x, y) => y.pctV - x.pctV || (x.seed || 99) - (y.seed || 99)),
     })),
   }));
 }
