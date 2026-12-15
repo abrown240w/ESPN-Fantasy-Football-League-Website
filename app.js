@@ -5221,6 +5221,7 @@ function applyPoMode() {
   document.documentElement.classList.toggle("po-mode", on);
   // The strip above the page (phone status bar, browser bar) takes the page's theme color: navy in the postseason.
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", on ? "#0b1a36" : "#c8102e");
+  try { localStorage.setItem("ffb.po", on ? "1" : "0"); } catch {}
   const tag = $("po-tag");
   if (on && !tag) $("week-nav")?.insertAdjacentHTML("afterbegin", `<span class="po-tag" id="po-tag" title="Postseason">${ic("trophy")}<span>Playoffs</span></span>`);
   if (!on && tag) tag.remove();

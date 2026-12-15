@@ -2922,7 +2922,9 @@ img.logo { background-size: cover; background-position: center; }
 
 /* ---------- Postseason look (html.po-mode: the regular season is over, or ?playoffs=1 to preview) ---------- */
 html.po-mode { --brand: #102347; --brand-2: #0b1a36; --gold: #d4a72c; --gold-hi: #f3cf63; --gold-ink: #1d1600; }
-html.po-mode .topbar { background: linear-gradient(100deg, #0b1a36 0%, #16305e 100%); box-shadow: inset 0 -3px 0 var(--gold); }
+/* A solid navy under the gradient and behind the page: phones tint the status bar from a solid color, not a gradient. */
+html.shell.po-mode { background-color: #0b1a36; }
+html.po-mode .topbar { background: #0b1a36 linear-gradient(100deg, #0b1a36 0%, #16305e 100%); box-shadow: inset 0 -3px 0 var(--gold); }
 html.po-mode .topbar .league-select, html.po-mode .topbar #league-name { color: var(--gold-hi); border-color: var(--gold-hi); }
 html.po-mode .topbar .tabs button.active { color: var(--gold-hi); border-bottom-color: var(--gold-hi); }
 html.po-mode #tabs button.active { color: #a77d0f; }

@@ -23,6 +23,10 @@
   <meta name="apple-mobile-web-app-title" content="Fantasy">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="theme-color" content="#c8102e">
+  <script>
+    // Postseason last visit: start navy before anything is drawn, so the phone's status bar never picks up red.
+    try { if (localStorage.getItem("ffb.po") === "1") { document.documentElement.classList.add("po-mode"); document.querySelector('meta[name="theme-color"]').content = "#0b1a36"; } } catch {}
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo+Black&display=swap">
