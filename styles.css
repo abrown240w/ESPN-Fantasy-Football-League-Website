@@ -3252,3 +3252,12 @@ button.po-opp { font: inherit; color: var(--ink); text-align: left; }
 .sch-row.po-detail { border-top: 0; padding-top: 2px; }
 /* Playoff matchup popup: bench rows */
 .pg-row.bench .pg-nm { color: var(--ink-2); }
+
+/* Schedule: upcoming games open the matchup popup */
+.sch-row.sch-open { cursor: pointer; }
+.sch-row.sch-open:hover { background: var(--surface-2); }
+.pg-body .mx { margin-top: 4px; }
+/* Best possible lineups: players not in the lineup as set now get a green edge (no room taken from the name) */
+.mx-side.pg-isnew { box-shadow: inset 4px 0 0 #16a34a; background: rgba(22,163,74,.07); }
+.mx-side.right.pg-isnew { box-shadow: inset -4px 0 0 #16a34a; }
+.pg-newbar { display: inline-block; width: 4px; height: .9em; background: #16a34a; border-radius: 2px; vertical-align: -1px; }

@@ -3086,7 +3086,7 @@ function renderSchedule() {
   const detail = mine(sel).map((x) => {
     if (x.bye) return `<div class="sch-row"><span class="sch-wk">Wk ${x.wk}</span><span class="muted">No game</span></div>`;
     const o = team(x.opp);
-    return `<div class="sch-row">
+    return `<div class="sch-row sch-open" data-schfut="${x.wk}|${x.opp}" title="Open this matchup">
       <span class="sch-wk">Wk ${x.wk}</span>
       <span class="sch-opp" data-tpop="${x.opp}">${logoImg(o, 26)}<span><strong>${esc(o.name)}</strong><span class="muted small">${recordStr(o)}</span></span></span>
       <span class="sch-proj"><strong>${f1(x.me.pts)}</strong> – ${f1(x.them.pts)}</span>
@@ -3112,7 +3112,7 @@ function renderSchedule() {
     if (chosen && chosen.opp === "bye") detail = `<div class="sch-row po-detail"><span class="sch-wk"></span><span class="muted small">A bye that week: nothing to play.</span></div>`;
     else if (chosen) {
       const me = O.teamWeek(sel, wk), them = O.teamWeek(chosen.opp, wk), wp = O.wpOf(me.pts, them.pts, wk), o = team(chosen.opp);
-      detail = `<div class="sch-row po-detail">
+      detail = `<div class="sch-row po-detail sch-open" data-schfut="${wk}|${chosen.opp}" title="Open this matchup">
         <span class="sch-wk"></span>
         <span class="sch-opp" data-tpop="${chosen.opp}">${logoImg(o, 26)}<span><strong>${esc(o.name)}</strong><span class="muted small">${recordStr(o)} · ${tierName[chosen.tier]}</span></span></span>
         <span class="sch-proj"><strong>${f1(me.pts)}</strong> – ${f1(them.pts)}</span>
@@ -3134,6 +3134,11 @@ function renderSchedule() {
         <td class="num"><strong>${f1(expW(list))}</strong></td></tr>`).join("")}</tbody></table></div>
     <p class="muted small">Expected scores come from the best lineup each team can field that week: each player counts 70% ESPN's projection for that week and 30% his points per game this season, adjusted for how that NFL opponent defends his position. Players on bye count zero, and injured players count zero until the week the Injury Report expects them back.</p>`;
   $("sch-team").addEventListener("change", (e) => { state.schedTeam = e.target.value; renderSchedule(); });
+  el.querySelectorAll("[data-schfut]").forEach((row) => row.addEventListener("click", (e) => {
+    if (e.target.closest("[data-tpop], button, a")) return;
+    const [wk, opp] = row.dataset.schfut.split("|");
+    openPoGame(Number(wk), sel, opp);
+  }));
   el.querySelectorAll("[data-poopp]").forEach((btn) => btn.addEventListener("click", () => {
     const [wk, opp] = btn.dataset.poopp.split("|");
     state.schedPo[`${sel}|${wk}`] = opp;
@@ -3292,11 +3297,23 @@ function bracketParts(B) {
 // Opened from a game on the Playoffs tab (or the Bracket popup). "Matchup" is the real matchup this week, or for a
 // later week the lineups as they're set now; "Best possible" puts each team's highest-projected eligible players
 // in every spot (ESPN's projections for that week), with how much that would add and the win chance.
+// NFL data (games, opponent ranks, byes) for any scoring period, loaded once.
+function ensureNflFor(sp, cb) {
+  const c = (state.nflSp ||= {});
+  if (c[sp]?.data) return c[sp].data;
+  if (!c[sp]) {
+    c[sp] = {};
+    loadNfl(sp).then((d) => { c[sp].data = d || {}; }).catch(() => { c[sp].data = {}; }).finally(() => cb?.());
+  }
+  return null;
+}
 function openPoGame(wk, a, c) {
   const b = state.base, cur = state.weekCache?.[b.current] || state.week;
-  const real = state.week?.week === wk ? state.week.matchups.find((m) => m.away && [String(m.home.teamId), String(m.away.teamId)].sort().join() === [a, c].sort().join()) : null;
+  const isNow = state.week?.week === wk;
+  const real = isNow ? state.week.matchups.find((m) => m.away && [String(m.home.teamId), String(m.away.teamId)].sort().join() === [String(a), String(c)].sort().join()) : null;
   const sps = playoffPeriods().filter((x) => x.wk === wk).map((x) => x.sp);
-  const M = strengthModel();
+  if (!sps.length) sps.push(b.scoringPeriodFor(wk));
+  const sp = sps.at(-1), M = strengthModel();
   let view = "now";
   showModal(`<div class="pm-head"><h2 id="pl-modal-title">${ic("trophy")} Week ${wk}</h2></div>
     <div class="seg pg-tabs" role="group"><button type="button" data-v="now" class="active">${real ? "Matchup" : "Lineups as set"}</button><button type="button" data-v="best">Best possible lineups</button></div><div class="pg-body"></div>`);
@@ -3305,37 +3322,50 @@ function openPoGame(wk, a, c) {
   const draw = () => {
     if (!body.isConnected) return;
     if (view === "now" && real) { body.innerHTML = matchupDetail(real, true); return; }
-    const onThisWeek = sps.includes(state.week?.sp) && state.week?.week === wk;
-    const WK = onThisWeek ? null : ensureWeekly(() => draw());
-    if (!onThisWeek && !WK) { body.innerHTML = `<div class="loading small"><span class="spinner"></span> Loading projections…</div>`; return; }
+    const WK = isNow ? null : ensureWeekly(() => draw());
+    const nfl = isNow ? null : ensureNflFor(sp, () => draw());
+    if (!isNow && (!WK || !nfl)) { body.innerHTML = `<div class="loading small"><span class="spinner"></span> Loading projections…</div>`; return; }
     // Each player's projection for that week (both NFL weeks if a round lasts two).
-    const projOf = (p) => (onThisWeek ? p.proj ?? 0 : sum(sps, (sp) => WK.players?.[p.id]?.j?.[sp] ?? 0));
-    const sideOf = (id) => (real ? state.week : cur).sides.find((s) => String(s.teamId) === String(id));
-    const set = (id) => (sideOf(id)?.players || []).filter((p) => p.slotId !== BENCH && p.slotId !== IR).map((p) => ({ slot: p.slotId, p }));
-    const best = (id) => optimalLineup(sideOf(id)?.players || [], b.slotCounts, projOf).lineup;
-    const A = view === "best" ? best(a) : set(a), C = view === "best" ? best(c) : set(c);
-    const tot = (L) => sum(L, (x) => projOf(x.p));
-    const tA = tot(A), tC = tot(C), wpA = normCdf((tA - tC) / (M.spread(wk) * Math.SQRT2));
-    const setIds = (id) => new Set(set(id).map((x) => String(x.p.id)));
-    const sA = setIds(a), sC = setIds(c);
-    const slots = [...new Set([...A, ...C].map((x) => x.slot))].sort((x, y) => SLOT_DISPLAY.indexOf(x) - SLOT_DISPLAY.indexOf(y));
-    const cell = (x, right, starting) => !x ? `<div class="pg-side ${right ? "right" : ""} muted small">Empty</div>`
-      : `<div class="pg-side ${right ? "right" : ""}"><span class="pg-nm">${plinkNm(x.p, false)}<span class="mx-bpos">${esc(x.p.pos || "")}</span>${view === "best" && !starting.has(String(x.p.id)) ? `<span class="pg-new" title="Not in the lineup as set now">NEW</span>` : ""}${injBadge(x.p)}</span><b>${f1(projOf(x.p))}</b></div>`;
-    const rows = slots.flatMap((s) => {
-      const l = A.filter((x) => x.slot === s), rr = C.filter((x) => x.slot === s);
-      return Array.from({ length: Math.max(l.length, rr.length) }, (_, i) => `<div class="pg-row">${cell(l[i], false, sA)}<div class="pg-slot">${esc(SLOT[s] || "")}</div>${cell(rr[i], true, sC)}</div>`);
-    }).join("");
-    const head = (id, total, wp, right) => `<div class="pg-team ${right ? "right" : ""}">${logoImg(team(id), 36)}<div><strong>${esc(team(id).name)}</strong><div class="pg-tot">${f1(total)} <span class="muted small">proj</span></div><div class="small">${pct(wp)} to win</div></div></div>`;
-    const gain = view === "best" ? `<p class="small muted pg-gain">Over the lineups as set now: ${esc(team(a).abbrev || team(a).name)} ${f1(tA - tot(set(a))) > 0 ? "+" : ""}${f1(tA - tot(set(a)))}, ${esc(team(c).abbrev || team(c).name)} ${f1(tC - tot(set(c))) > 0 ? "+" : ""}${f1(tC - tot(set(c)))}. <span class="pg-new">NEW</span> = not in the lineup as set now.</p>` : `<p class="small muted pg-gain">The lineups each team has set right now, with ESPN's projections for week ${wk}.</p>`;
-    // Benches: everyone not in the lineup shown (best projection first), then IR, paired side by side.
-    const rest = (id, L) => { const on = new Set(L.map((x) => String(x.p.id))); return (sideOf(id)?.players || []).filter((pl) => !on.has(String(pl.id))); };
-    const pairList = (la, lc, label) => Array.from({ length: Math.max(la.length, lc.length) }, (_, i) => `<div class="pg-row bench">${la[i] ? cell({ p: la[i] }, false, new Set([String(la[i].id)])) : `<div class="pg-side"></div>`}<div class="pg-slot">${label}</div>${lc[i] ? cell({ p: lc[i] }, true, new Set([String(lc[i].id)])) : `<div class="pg-side right"></div>`}</div>`).join("");
-    const byProj = (x, y) => projOf(y) - projOf(x);
-    const rA = rest(a, A), rC = rest(c, C);
-    const bench = pairList(rA.filter((pl) => pl.slotId !== IR).sort(byProj), rC.filter((pl) => pl.slotId !== IR).sort(byProj), "BE");
-    const ir = pairList(rA.filter((pl) => pl.slotId === IR), rC.filter((pl) => pl.slotId === IR), "IR");
-    body.innerHTML = `<div class="pg-head">${head(a, tA, wpA, false)}<span class="muted">vs</span>${head(c, tC, 1 - wpA, true)}</div>${gain}<div class="pg-rows">${rows}</div>
-      ${bench ? `<div class="mx-bench-head">Bench</div><div class="pg-rows">${bench}</div>` : ""}${ir ? `<div class="mx-bench-head">IR</div><div class="pg-rows">${ir}</div>` : ""}`;
+    const projOf = (p) => (isNow ? p.proj ?? 0 : sum(sps, (x) => WK.players?.[p.id]?.j?.[x] ?? 0));
+    const players = (id) => ((isNow ? state.week : cur).sides.find((s) => String(s.teamId) === String(id))?.players || []);
+    // A player as he'd be in that week: in a later week, that week's projection and opponent, nothing played.
+    const asOf = (p, slotId) => (isNow ? { ...p, slotId } : { ...p, slotId, proj: projOf(p), played: false, actual: 0, short: "", line: "", opp: computeOpp(nfl, p.posId, p.proId, sp) });
+    const build = (id) => {
+      const ps = players(id);
+      if (view === "best") {
+        const L = optimalLineup(ps, b.slotCounts, projOf).lineup, on = new Set(L.map((x) => String(x.p.id)));
+        return { starters: L.map((x) => asOf(x.p, x.slot)), bench: ps.filter((pl) => !on.has(String(pl.id))).map((pl) => asOf(pl, pl.slotId === IR ? IR : BENCH)).sort((x, y) => y.proj - x.proj) };
+      }
+      return { starters: ps.filter((pl) => pl.slotId !== BENCH && pl.slotId !== IR).map((pl) => asOf(pl, pl.slotId)), bench: ps.filter((pl) => pl.slotId === BENCH || pl.slotId === IR).map((pl) => asOf(pl, pl.slotId)) };
+    };
+    const side = (id) => {
+      const X = build(id), st = X.starters.sort((x, y) => SLOT_DISPLAY.indexOf(x.slotId) - SLOT_DISPLAY.indexOf(y.slotId));
+      return { teamId: Number(id), starters: st, bench: X.bench, score: sum(st, (pl) => pl.actual || 0), proj: sum(st, (pl) => pl.proj || 0), get liveProj() { return liveProjFor(st); } };
+    };
+    const H = side(a), A = side(c);
+    const fake = { id: `pg-${wk}-${a}-${c}`, home: H, away: A, wp: normCdf((H.proj - A.proj) / (M.spread(wk) * Math.SQRT2)), playoff: wk > b.regWeeks };
+    let html;
+    if (isNow) html = matchupDetail(fake, true);
+    else {
+      // A later week is drawn as not started: no live game lines (and no scoreboard loaded for that week).
+      const sw = state.week, sg = state.gameStatus, sl = state.gameStatusLoading;
+      state.week = { ...sw, status: "upcoming", sp, week: wk }; state.gameStatus = null; state.gameStatusLoading = true;
+      try { html = matchupDetail(fake, true); } finally { state.week = sw; state.gameStatus = sg; state.gameStatusLoading = sl; }
+    }
+    // How the best lineups compare with the ones set now.
+    const setTotal = (id) => sum(players(id).filter((pl) => pl.slotId !== BENCH && pl.slotId !== IR), projOf);
+    const sg = (v) => `${v > 0 ? "+" : ""}${f1(v)}`;
+    const note = view === "best"
+      ? `<p class="small muted pg-gain">Each team's highest-projected eligible players in every spot. Over the lineups as set now: ${esc(team(a).abbrev || team(a).name)} ${sg(H.proj - setTotal(a))}, ${esc(team(c).abbrev || team(c).name)} ${sg(A.proj - setTotal(c))}. <span class="pg-newbar"></span> green edge = not in the lineup as set now.</p>`
+      : `<p class="small muted pg-gain">The lineups each team has set right now, with ESPN's projections for week ${wk}.</p>`;
+    body.innerHTML = note + html;
+    if (view === "best") {
+      const setIds = new Set([...players(a), ...players(c)].filter((pl) => pl.slotId !== BENCH && pl.slotId !== IR).map((pl) => String(pl.id)));
+      body.querySelector(".mx-rows")?.querySelectorAll(".mx-name").forEach((n) => {
+        const id = n.querySelector(".pl-link[data-pid]")?.dataset.pid;
+        if (id && !setIds.has(id)) { const s = n.closest(".mx-side"); s?.classList.add("pg-isnew"); s?.setAttribute("title", "Not in the lineup as set now"); }
+      });
+    }
   };
   $("pl-modal-body").querySelectorAll(".pg-tabs button").forEach((btn) => btn.addEventListener("click", () => {
     view = btn.dataset.v;
@@ -3780,7 +3810,11 @@ function tdPeople(text) {
   const ret = new RegExp(`(?:intercepted|recovered|returned)[^.]*?\\bby ${TD_NAME}`, "i").exec(t)
     || new RegExp(`${TD_NAME} (?:\\d+ yds? )?(?:interception|fumble|punt|kickoff|kick) return`, "i").exec(t);
   if (ret) return { scorer: ret[1], passer: null, ret: true };
-  const run = new RegExp(TD_NAME).exec(t);
+  // A run: the ball carrier in the sentence that ends in the touchdown, skipping lead-ins such as "W.Milum
+  // reported in as eligible." and "Direct snap to B.Tuten." ("St. Brown" isn't a sentence break).
+  const pre = t.split("TOUCHDOWN")[0].replace(/St\. /g, "St.~");
+  const sentences = pre.split(/\.\s+/).map((s) => s.replace(/St\.~/g, "St. ").trim()).filter((s) => s && !/reported in as eligible|^direct snap to|^(?:shotgun|no huddle|pistol)$/i.test(s));
+  const run = new RegExp(TD_NAME).exec(sentences.at(-1) || "") || new RegExp(TD_NAME).exec(t);
   return { scorer: run?.[1] || null, passer: null };
 }
 // "J.Warren" → this week's player on one of the two teams (first initial and last name).
@@ -5185,6 +5219,8 @@ const poMode = () => poPreview || (!!state.base && regSeasonDone());
 function applyPoMode() {
   const on = poMode();
   document.documentElement.classList.toggle("po-mode", on);
+  // The strip above the page (phone status bar, browser bar) takes the page's theme color: navy in the postseason.
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", on ? "#0b1a36" : "#c8102e");
   const tag = $("po-tag");
   if (on && !tag) $("week-nav")?.insertAdjacentHTML("afterbegin", `<span class="po-tag" id="po-tag" title="Postseason">${ic("trophy")}<span>Playoffs</span></span>`);
   if (!on && tag) tag.remove();
