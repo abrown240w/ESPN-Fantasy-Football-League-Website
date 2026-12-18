@@ -9,7 +9,7 @@ const ESPN_BASE = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl";
 const HIST_VIEWS = ["mTeam", "mSettings", "mStandings", "mMatchupScore"];
 const ALLOWED_VIEWS = new Set([
   "mTeam", "mSettings", "mStatus", "mMatchup", "mMatchupScore",
-  "mBoxscore", "mRoster", "mStandings", "mScoreboard",
+  "mBoxscore", "mRoster", "mStandings", "mScoreboard", "mDraftDetail",
 ]);
 
 function defaultSeason() {

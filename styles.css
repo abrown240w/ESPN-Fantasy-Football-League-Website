@@ -3263,3 +3263,49 @@ button.po-opp { font: inherit; color: var(--ink); text-align: left; }
 .mx-side.pg-isnew { box-shadow: inset 4px 0 0 #16a34a; background: rgba(22,163,74,.07); }
 .mx-side.right.pg-isnew { box-shadow: inset -4px 0 0 #16a34a; }
 .pg-newbar { display: inline-block; width: 4px; height: .9em; background: #16a34a; border-radius: 2px; vertical-align: -1px; }
+/* Playoff/Schedule matchup popup on phones: the lineup uses the popup's full width, like the Matchup tab,
+   instead of sitting in a padded card inside a padded popup (that cost each name ~25px and cut them off). */
+@media (max-width: 999px) {
+  #pl-modal .modal-card:has(.pg-body) { padding-left: 6px; padding-right: 6px; }
+  #pl-modal .modal-card:has(.pg-body) .pm-head, #pl-modal .modal-card:has(.pg-body) .pg-tabs, #pl-modal .pg-body > .pg-gain { margin-left: 8px; margin-right: 8px; }
+  #pl-modal .pg-body .mx.card { padding-left: 0; padding-right: 0; border: 0; box-shadow: none; background: transparent; }
+}
+/* A name that doesn't fit drops the little team logo, then the position tag (see fitNames in app.js). */
+.mx-name.nm-tight1 .nfl-ic, .mx-name.nm-tight2 .nfl-ic, .mx-name.nm-tight2 .mx-bpos { display: none; }
+
+/* League › What if */
+.wi-seg { margin: 4px 0 10px; }
+.wi-note { max-width: 70ch; margin: 0 0 10px; }
+.wi-mine { margin: 0 0 12px; }
+.wi-changes { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+.wi-changes li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: .9rem; }
+.wi-changes li.my-row { border-color: var(--gold, #d4a72c); }
+.wi-trades { display: grid; gap: 6px; margin: 0 0 12px; }
+.wi-trade { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); cursor: pointer; }
+.wi-trade.on { border-color: var(--btn); background: color-mix(in srgb, var(--btn) 7%, var(--surface)); }
+.wi-trade.forced { cursor: default; }
+.wi-trade input { margin-top: 3px; width: 18px; height: 18px; flex: 0 0 auto; }
+.wi-tr-body { display: grid; gap: 2px; min-width: 0; font-size: .9rem; }
+.wi-tr-when { font-size: .78rem; color: var(--ink-2); }
+.wi-tr-side { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.wi-table .wi-team { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.wi-table .wi-nm { font-weight: 600; }
+.wi-table tr.wi-hit td { background: color-mix(in srgb, var(--btn) 6%, transparent); }
+.wi-table .wi-po { min-width: 120px; }
+@media (max-width: 999px) {
+  .wi-table .wi-nm { display: inline-block; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+  .wi-table td, .wi-table th { padding-left: 5px; padding-right: 5px; }
+}
+.wi-changes li { flex-wrap: nowrap; align-items: flex-start; gap: 6px; }
+.wi-changes li img { margin-top: 2px; flex: 0 0 auto; }
+.wi-po-sm { display: none; }
+@media (max-width: 999px) {
+  /* Phones: each team's playoff result sits under its name, so the table fits the screen. */
+  .wi-table th:last-child, .wi-table td.wi-po { display: none; }
+  .wi-po-sm { display: block; margin: 1px 0 0 26px; color: var(--ink-2); }
+  .wi-table .wi-nm { max-width: 150px; }
+}
+@media (max-width: 999px) {
+  #view-whatif .wi-table td, #view-whatif .wi-table th { padding-left: 5px; padding-right: 5px; }
+  #view-whatif .wi-mine > p { padding-left: 2px; }
+}
