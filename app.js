@@ -3293,11 +3293,12 @@ function bracketParts(B) {
   return { champ: `<div class="bk-wrap"><div class="bk">${cols}${champ}</div></div>`, bubble, ladder: ladderCols };
 }
 
-// ---------- What if: draft-day rosters, and walking back trades ----------
-// Draft-day rosters: every team keeps its draft picks all season (no pickups, drops or trades). Each week it starts
-// its best lineup by ESPN's projections for that week (so hurt, benched and bye-week players sit) and scores what
-// those players really scored. Undo trades: from the trade on, both teams keep what they gave up and lose what they
-// got; each keeps the lineups it really set, a returning player filling the spot left open. The real
+// ---------- What if: draft-day rosters, current rosters, and undoing moves ----------
+// Draft day / Current rosters: every team plays one fixed roster all season (its draft picks, or the roster it has
+// now). Each week it starts its best lineup by ESPN's projections for that week (so hurt, benched and bye-week
+// players sit) and scores what those players really scored. Undo moves: any mix of trades, waiver claims, free-agent
+// pickups and drops is walked back. Every move is players changing hands, so a later move of the same player is
+// undone with it. Teams keep the lineups they really set; a returning player fills the spot left open. The real
 // schedule decides every game; weeks still to come use projections. Seeds: wins, then total points.
 const POS_ELIG = { 1: [0, 7], 2: [2, 3, 23, 7], 3: [4, 3, 5, 23, 7], 4: [6, 5, 23, 7], 5: [17], 16: [16] };
 const wiGames = (wk) => state.base.schedule.filter((m) => m.matchupPeriodId === wk && m.away);
@@ -3352,53 +3353,111 @@ function wiRealScores(WK) {
   }
   return out;
 }
-function wiDraftScores(WK, picks) {
-  const byTeam = {};
-  for (const pk of picks) (byTeam[String(pk.teamId)] ||= []).push(pk.playerId);
+// Each team plays one fixed roster all season: lists of { id, eligible }.
+function wiFixedScores(WK, byTeam) {
   const out = {};
   for (const wk of wiWeeks()) {
     const done = wiDone(wk);
     for (const [id, list] of Object.entries(byTeam)) {
-      const pts = sum(wiSps(wk), (sp) => wiLineup(list.map((pid) => wiPlayer(WK, pid, sp, null, done)), done));
+      const pts = sum(wiSps(wk), (sp) => wiLineup(list.map((x) => wiPlayer(WK, x.id, sp, { eligible: x.eligible }, done)), done));
       (out[id] ||= {})[wk] = { pts, done };
     }
   }
-  return { scores: out, missing: picks.filter((pk) => !WK.players?.[pk.playerId]).length };
+  return out;
 }
-// Trades to undo, plus any later trade that moved a player from one of them (it couldn't have happened).
-function wiClosure(trades, picked) {
-  const set = new Set(picked), auto = new Set();
+// Every completed move as players changing hands: { pid, from, to } (null = free agent), oldest first.
+function wiMoves(A) {
+  return (A?.moves || []).map((m) => {
+    let mv;
+    if (m.kind === "trade") {
+      if (m.sides?.length !== 2) return null;
+      mv = m.sides.flatMap((S) => S.gets.map((pid) => ({ pid: String(pid), from: String(m.sides.find((x) => x !== S).teamId), to: String(S.teamId) })));
+    } else mv = [...(m.adds || []).map((pid) => ({ pid: String(pid), from: null, to: String(m.teamId) })), ...(m.drops || []).map((pid) => ({ pid: String(pid), from: String(m.teamId), to: null }))];
+    return mv.length ? { ...m, id: String(m.id), mv } : null;
+  }).filter(Boolean).sort((x, y) => x.date - y.date);
+}
+// ESPN only shows the players in a trade to the two teams in it, so trades between other teams are found from the
+// weekly rosters: a player on one team one week and another the next, with no pickup or drop in between, was
+// traded. Players changing hands between the same two teams in the same week are one trade.
+function wiFoundTrades(known, picks) {
+  const b = state.base, weeks = wiWeeks().filter((wk) => state.weekCache[wk]?.sides?.length);
+  const spOf = (wk) => (wk ? wiSps(wk).at(-1) : 0);
+  const explained = (pid, to, lo, hi) => known.some((M) => M.week > lo && M.week <= hi && M.mv.some((x) => x.pid === pid && x.to === to));
+  const groups = new Map();
+  // The draft is the first snapshot, so trades between the draft and week 1 show up too.
+  let prev = picks?.length ? Object.fromEntries(picks.map((pk) => [String(pk.playerId), String(pk.teamId)])) : null, prevWk = 0;
+  for (const wk of weeks) {
+    const cur = {};
+    for (const s of state.weekCache[wk].sides) for (const pl of s.players) cur[String(pl.id)] = String(s.teamId);
+    if (prev) {
+      for (const [pid, to] of Object.entries(cur)) {
+        const from = prev[pid];
+        if (!from || from === to || explained(pid, to, spOf(prevWk) - 1, spOf(wk))) continue;
+        const pair = [from, to].sort().join("-"), k = `${wk}|${pair}`;
+        if (!groups.has(k)) groups.set(k, { wk, pair: pair.split("-"), mv: [] });
+        groups.get(k).mv.push({ pid, from, to });
+      }
+    }
+    prev = cur; prevWk = wk;
+  }
+  return [...groups.values()].map((g) => {
+    const sp = spOf(g.wk), same = known.filter((M) => M.week === sp).map((M) => M.date);
+    const before = known.filter((M) => M.week < sp).map((M) => M.date);
+    const date = same.length ? Math.min(...same) - 1 : before.length ? Math.max(...before) + 1 : 0;
+    return { id: `found-${g.wk}-${g.pair.join("-")}`, kind: "trade", found: true, week: sp, date, mv: g.mv,
+      sides: g.pair.map((tid) => ({ teamId: Number(tid), gets: g.mv.filter((x) => x.to === tid).map((x) => x.pid) })) };
+  });
+}
+// The moves to undo, and what that does to later moves of the same players: a later trade that sends one of them
+// couldn't have happened (undone whole); in a later pickup or drop, just that player's part goes (the rest stands).
+// Returns the moves undone whole, the ones undone automatically, the parts undone (move id -> players), and every
+// undone player movement.
+function wiClosure(moves, picked) {
+  const set = new Set([...picked].filter((id) => moves.some((m) => m.id === id))), auto = new Set(), parts = new Set();
   for (let grew = true; grew;) {
     grew = false;
-    const tainted = new Map();
-    for (const T of trades) if (set.has(String(T.id))) for (const S of T.sides) for (const pid of S.gets) { const k = String(pid); if (!tainted.has(k) || T.date < tainted.get(k)) tainted.set(k, T.date); }
-    for (const T of trades) {
-      if (set.has(String(T.id))) continue;
-      if (T.sides.some((S) => S.gets.some((pid) => tainted.has(String(pid)) && tainted.get(String(pid)) < T.date))) { set.add(String(T.id)); auto.add(String(T.id)); grew = true; }
+    for (const M of moves) if (set.has(M.id)) M.mv.forEach((_, i) => parts.add(`${M.id}|${i}`));
+    const first = new Map();
+    for (const M of moves) M.mv.forEach((x, i) => { if (parts.has(`${M.id}|${i}`) && (!first.has(x.pid) || M.date < first.get(x.pid))) first.set(x.pid, M.date); });
+    for (const M of moves) {
+      if (set.has(M.id)) continue;
+      M.mv.forEach((x, i) => {
+        const k = `${M.id}|${i}`;
+        if (parts.has(k) || !(first.has(x.pid) && first.get(x.pid) < M.date)) return;
+        if (M.kind === "trade") { if (!set.has(M.id)) { set.add(M.id); auto.add(M.id); } } else parts.add(k);
+        grew = true;
+      });
     }
   }
-  return { set, auto };
+  const partial = new Map(), mv = [];
+  for (const M of moves) M.mv.forEach((x, i) => {
+    if (!parts.has(`${M.id}|${i}`)) return;
+    mv.push({ ...x, date: M.date, week: M.week });
+    if (!set.has(M.id)) (partial.get(M.id) || partial.set(M.id, []).get(M.id)).push(x.pid);
+  });
+  return { set, auto, partial, mv };
 }
-// One week's rosters with the trades walked back (latest first): each player goes back to the team that gave him up,
-// if the team that got him still has him or he's a free agent.
-function wiMove(rosters, trades, sp, WK) {
+// One week's rosters with player movements walked back, latest first: a player goes back where he came from (a
+// team, or the free-agent pool) if he's still where the move put him.
+function wiMove(rosters, mvs, sp, WK) {
   const owner = {};
   for (const [tid, ps] of Object.entries(rosters)) for (const p of ps) owner[String(p.id)] = tid;
   const changed = new Set(), movedIn = new Set();
-  for (const T of [...trades].sort((x, y) => y.date - x.date)) {
-    if (T.week > sp || T.sides.length !== 2) continue;
-    for (const S of T.sides) {
-      const O = String(T.sides.find((x) => x !== S).teamId), to = String(S.teamId);
-      for (const pid of S.gets) {
-        const k = String(pid), cur = owner[k];
-        if (cur != null && cur !== to) continue;
-        let pl;
-        if (cur != null) { const i = rosters[cur].findIndex((x) => String(x.id) === k); pl = rosters[cur].splice(i, 1)[0]; changed.add(cur); }
-        else pl = wiPlayer(WK, pid, sp, null, false);
-        (rosters[O] ||= []).push({ ...pl, slotId: pl.slotId === IR ? IR : BENCH, starter: false });
-        owner[k] = O; changed.add(O); movedIn.add(k);
-      }
+  for (const { pid, from, to, week } of [...mvs].sort((x, y) => y.date - x.date)) {
+    if (week > sp) continue;
+    const cur = owner[pid] ?? null;
+    if (cur !== to) continue;
+    let pl = null;
+    if (cur != null) {
+      const i = (rosters[cur] || []).findIndex((x) => String(x.id) === pid);
+      if (i < 0) continue;
+      pl = rosters[cur].splice(i, 1)[0]; changed.add(cur);
     }
+    if (from != null) {
+      pl ||= wiPlayer(WK, pid, sp, null, false);
+      (rosters[from] ||= []).push({ ...pl, id: pl.id ?? pid, slotId: pl.slotId === IR ? IR : BENCH, starter: false });
+      owner[pid] = from; changed.add(from); movedIn.add(pid);
+    } else delete owner[pid];
   }
   return { changed, movedIn };
 }
@@ -3417,7 +3476,7 @@ function wiUndoScores(WK, real, undone) {
       if (!out[tid]) continue;
       hit.add(tid);
       // A finished week: every starter the team really used (and still has) stays in; a returning player gets first
-      // call on the spot left open by the player who leaves, then the bench by projection.
+      // call on a spot left open, then the bench by projection.
       const prio = done ? (p) => (p.starter && orig[String(p.id)] === tid ? 2000 : movedIn.has(String(p.id)) ? 1000 : 0) : null;
       const pts = sum(sps, (sp) => wiLineup(rosters[tid].map((p) => ({ ...wiPlayer(WK, p.id, sp, p, done), starter: p.starter })), done, prio));
       out[tid][wk] = { pts, done };
@@ -3522,72 +3581,196 @@ function wiAllWeeks(cb) {
   }
   return false;
 }
+// Every team's record and place in the real season and in each scenario, side by side. A column opens that scenario.
+function wiCompare(R, cols, mode) {
+  const head = cols.map((c) => `<th class="num ${c.key === mode ? "on" : ""}"><button type="button" class="linkish" data-wi="${c.key}">${c.label}</button></th>`).join("");
+  const rows = R.order.map((id, i) => {
+    const t = team(id);
+    const cells = cols.map((c) => {
+      const S = c.S, k = S.order.indexOf(id) + 1, d = i + 1 - k;
+      return `<td class="num ${c.key === mode ? "on" : ""}">${wiRec(S.rec[id])}<div class="small ${d > 0 ? "pos" : d < 0 ? "neg" : "muted"}">${ordinal(k)}${d > 0 ? ` ▲${d}` : d < 0 ? ` ▼${-d}` : ""}</div></td>`;
+    }).join("");
+    return `<tr class="${myRow(id)}"><td><span class="wi-team" data-tpop="${id}">${logoImg(t, 18)}<span class="wi-nm">${esc(t.name)}</span></span></td><td class="num">${wiRec(R.rec[id])}<div class="small muted">${ordinal(i + 1)}</div></td>${cells}</tr>`;
+  }).join("");
+  return `<div class="section-head"><h2>Side by side</h2><span class="muted small">Tap a column to open it</span></div>
+    <div class="table-wrap"><table class="data wi-table wi-cmp"><thead><tr><th>Team</th><th class="num">Real</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+// Week by week: one team's games (its score and result, really and in the scenario), or every team's scores.
+function wiWeekly(real, s, BR, sel) {
+  const b = state.base, ids = Object.keys(b.teams), S = s.scores;
+  const opts = `<option value="ALL" ${sel === "ALL" ? "selected" : ""}>All teams</option>${ids.map((id) => `<option value="${id}" ${sel === id ? "selected" : ""}>${esc(team(id).name)}</option>`).join("")}`;
+  const head = `<div class="section-head wi-wk-head"><h2>Week by week</h2><select class="wi-wk-team" aria-label="Team">${opts}</select></div>`;
+  const oppOf = (id, wk, B) => {
+    if (wk <= b.regWeeks) {
+      const m = wiGames(wk).find((g) => String(g.home.teamId) === id || String(g.away.teamId) === id);
+      return m ? (String(m.home.teamId) === id ? String(m.away.teamId) : String(m.home.teamId)) : null;
+    }
+    const g = B?.champ.find((rd) => rd.wk === wk)?.games.find((x) => !x.bye && (x.a === id || x.c === id));
+    return g ? (g.a === id ? g.c : g.a) : null;
+  };
+  const res = (a, o) => (a == null || o == null ? "" : Math.abs(a - o) < 0.005 ? "T" : a > o ? "W" : "L");
+  const badge = (x) => (x ? `<span class="wi-res r-${x}">${x}</span>` : "");
+  const weeks = wiWeeks();
+  if (sel === "ALL") {
+    const rows = s.W.order.map((id) => `<tr class="${myRow(id)}"><td class="wi-grid-team"><span class="wi-team" data-tpop="${id}">${logoImg(team(id), 18)}<span class="wi-nm">${esc(team(id).name)}</span></span></td>${weeks.map((wk) => {
+      const w = S[id]?.[wk], r0 = real[id]?.[wk];
+      if (!w || !r0) return `<td class="num muted">–</td>`;
+      const d = w.pts - r0.pts, po = wk > b.regWeeks;
+      const oR = po ? null : oppOf(id, wk, BR), flip = oR && res(w.pts, S[oR]?.[wk]?.pts) !== res(r0.pts, real[oR]?.[wk]?.pts);
+      return `<td class="num ${flip ? (res(w.pts, S[oR][wk].pts) === "W" ? "wi-flip-w" : "wi-flip-l") : ""} ${w.done ? "" : "wi-proj"}">${f1(w.pts)}${Math.abs(d) >= 0.05 ? `<div class="small ${d > 0 ? "pos" : "neg"}">${signed(d)}</div>` : ""}</td>`;
+    }).join("")}</tr>`).join("");
+    return `${head}<p class="muted small wi-note">Each team's score in this scenario, with the change from its real score. Green or red: a regular-season game that flips to a win or a loss. Faded: projected.</p>
+      <div class="table-wrap"><table class="data wi-grid"><thead><tr><th>Team</th>${weeks.map((wk) => `<th class="num">${wk > b.regWeeks ? `PO ${wk}` : `Wk ${wk}`}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+  const id = sel;
+  const rows = weeks.map((wk) => {
+    const w = S[id]?.[wk], r0 = real[id]?.[wk];
+    if (!w || !r0) return "";
+    const po = wk > b.regWeeks, oR = oppOf(id, wk, BR), oW = po ? oppOf(id, wk, s.B) : oR;
+    if (po && !oR && !oW) return "";
+    const rr = res(r0.pts, oR ? real[oR]?.[wk]?.pts : null), rw = res(w.pts, oW ? S[oW]?.[wk]?.pts : null), d = w.pts - r0.pts;
+    const opp = (o) => (o ? `<span class="wi-opp">${logoImg(team(o), 16)}<span class="wi-nm">${esc(team(o).name)}</span></span>` : `<span class="muted">–</span>`);
+    return `<tr class="${rr && rw && rr !== rw ? (rw === "W" ? "wi-flip-w" : "wi-flip-l") : ""} ${w.done ? "" : "wi-proj"}"><td class="wi-wk">${po ? `PO<br>Wk ${wk}` : `Wk ${wk}`}</td>
+      <td>${po && oR !== oW ? `${opp(oW)}<div class="small muted">really ${oR ? esc(team(oR).name) : "no game"}</div>` : opp(oW)}</td>
+      <td class="num muted">${f1(r0.pts)} ${badge(rr)}</td>
+      <td class="num"><strong>${f1(w.pts)}</strong> ${badge(rw)}${w.done ? "" : `<div class="small muted">proj.</div>`}</td>
+      <td class="num ${clsSign(d)}">${Math.abs(d) >= 0.05 ? signed(d) : "–"}</td></tr>`;
+  }).join("");
+  const RR = wiStandings(real).rec[id], WW = s.W.rec[id];
+  return `${head}<div class="table-wrap"><table class="data wi-wk-table"><thead><tr><th>Wk</th><th>Opponent</th><th class="num">Real</th><th class="num">What if</th><th class="num">±</th></tr></thead>
+    <tbody>${rows}</tbody><tfoot><tr><td colspan="2"><strong>Regular season</strong></td><td class="num muted">${wiRec(RR)}<div class="small">${f1(RR.pf)}</div></td><td class="num"><strong>${wiRec(WW)}</strong><div class="small">${f1(WW.pf)}</div></td><td class="num ${clsSign(WW.pf - RR.pf)}">${signed(WW.pf - RR.pf)}</td></tr></tfoot></table></div>`;
+}
+const WI_KIND = { trade: "Trade", waiver: "Waiver", freeagent: "Free agent", drop: "Drop" };
 function renderWhatIf() {
   const el = $("view-whatif"), b = state.base;
+  if (state.wiMode === "trades") state.wiMode = "moves";
   const mode = state.wiMode || "draft";
   const redraw = () => { if (state.tab === "whatif" && state.base === b) keepState(el, renderWhatIf); };
-  const seg = `<div class="seg wi-seg" role="group" aria-label="What if">${[["draft", "Draft-day rosters"], ["trades", "Undo trades"]].map(([k, l]) => `<button type="button" data-wi="${k}" class="${mode === k ? "active" : ""}">${l}</button>`).join("")}</div>`;
   const wait = (msg) => `<div class="loading small"><span class="spinner"></span> ${msg}</div>`;
+  const key = `${state.leagueId}:${b.season}`;
+  if (state.wiUndoKey !== key) { state.wiUndoKey = key; state.wiUndo = new Set(); state.wiF = null; }
+  // Load everything up front, so switching scenarios is instant.
   const WK = ensureWeekly(redraw);
   if (!wiNowRosters() && state.wiNowLoading !== b) { state.wiNowLoading = b; getWeek(b.current).catch(() => {}).finally(redraw); }
-  let body;
+  const D = wiDraft(redraw);
+  const A = state.activity;
+  if (!A) { state.activity = "loading"; loadActivity().then((d) => { state.activity = d; }).catch((e) => { state.activity = { error: e.message }; }).finally(redraw); }
+  const actReady = A && A !== "loading" && !A.error, weeksReady = wiAllWeeks(redraw);
+  const moves = actReady ? wiMoves(A) : [];
+  if (actReady && weeksReady && D) { moves.push(...wiFoundTrades(moves, D.picks)); moves.sort((x, y) => x.date - y.date); }
+  const { set, auto, partial, mv: undoneMv } = wiClosure(moves, state.wiUndo);
+  const tabs = [["draft", "Draft day"], ["current", "Current rosters"], ["moves", `Undo moves${set.size ? ` (${set.size})` : ""}`]];
+  const seg = `<div class="seg wi-seg" role="group" aria-label="What if">${tabs.map(([k, l]) => `<button type="button" data-wi="${k}" class="${mode === k ? "active" : ""}">${l}</button>`).join("")}</div>`;
+  let body = "";
   if (!WK || !wiNowRosters()) body = wait("Loading every week's scores…");
-  else if (mode === "draft") {
-    const D = wiDraft(redraw);
-    if (!D) body = wait("Loading the draft…");
-    else if (!D.picks.length) body = `<p class="muted">${D.error ? esc(D.error) : "This league's draft isn't available."}</p>`;
-    else {
-      const real = wiRealScores(WK), { scores, missing } = wiDraftScores(WK, D.picks);
-      const R = wiStandings(real), W = wiStandings(scores), BR = wiBracket(R.order, real), BW = wiBracket(W.order, scores);
-      const me = myTeamId() != null ? String(myTeamId()) : null;
-      const kept = (id) => { const now = new Set((wiNowRosters()[id] || []).map((p) => String(p.id))); return D.picks.filter((pk) => String(pk.teamId) === id && now.has(String(pk.playerId))).length; };
-      const per = D.picks.filter((pk) => String(pk.teamId) === (me || String(D.picks[0].teamId))).length;
-      body = `<p class="muted small wi-note">Every team keeps the ${per} players it drafted all season: no pickups, drops or trades. Each week it starts its best lineup by ESPN's projections for that week (so injured, benched and bye-week players sit) and scores what those players really scored. The real schedule decides every game; weeks still to come use projections.${missing ? ` ${missing} drafted player${missing === 1 ? " isn't" : "s aren't"} in ESPN's weekly list and count${missing === 1 ? "s" : ""} as 0.` : ""}</p>
-        ${me && W.rec[me] ? `<div class="wi-mine">${wiChanges(R, W, BR, BW, [me])}<p class="small muted">${kept(me)} of your ${per} draft picks are still on your roster.</p></div>` : ""}
-        <div class="section-head"><h2>Standings with draft-day rosters</h2></div>${wiTable(R, W, BR, BW)}
-        ${wiBracketHtml(BW, "Playoffs with draft-day rosters")}`;
+  else {
+    const real = wiRealScores(WK), R = wiStandings(real), BR = wiBracket(R.order, real);
+    const now = wiNowRosters();
+    // The three scenarios (each only once its data is in).
+    const S = {};
+    if (D?.picks.length) {
+      const byTeam = {};
+      for (const pk of D.picks) (byTeam[String(pk.teamId)] ||= []).push({ id: pk.playerId, eligible: null });
+      const sc = wiFixedScores(WK, byTeam);
+      S.draft = { scores: sc, W: wiStandings(sc) };
     }
-  } else {
-    const A = state.activity;
-    if (!A) { state.activity = "loading"; loadActivity().then((d) => { state.activity = d; }).catch((e) => { state.activity = { error: e.message }; }).finally(redraw); }
-    if (!A || A === "loading") body = wait("Loading trades…");
-    else if (A.error) body = `<p class="muted">${esc(A.error)}</p>`;
-    else if (!wiAllWeeks(redraw)) body = wait("Loading every week's lineups…");
-    else {
-      const trades = (A.moves || []).filter((m) => m.kind === "trade").sort((x, y) => x.date - y.date);
-      if (state.wiUndoKey !== `${state.leagueId}:${b.season}`) { state.wiUndoKey = `${state.leagueId}:${b.season}`; state.wiUndo = new Set(); }
-      const { set, auto } = wiClosure(trades, state.wiUndo);
-      const nm = (pid) => esc(A.players?.[pid]?.[0] || `Player ${pid}`);
-      const wkOf = (sp) => { for (let wk = 1; wk <= b.weeks; wk++) if (wiSps(wk).includes(sp)) return wk; return sp; };
-      const list = trades.map((T) => {
-        const on = set.has(String(T.id)), forced = auto.has(String(T.id));
-        const when = T.week ? `Week ${wkOf(T.week)}` : "Before the season";
-        const date = new Date(T.date).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-        return `<label class="wi-trade ${on ? "on" : ""} ${forced ? "forced" : ""}"><input type="checkbox" data-wtr="${esc(String(T.id))}" ${on ? "checked" : ""} ${forced ? "disabled" : ""}>
-          <span class="wi-tr-body"><span class="wi-tr-when">${when} · ${date}${forced ? ` · <em>also undone: it moved a player from a trade above</em>` : ""}</span>
-          ${T.sides.map((S) => `<span class="wi-tr-side">${logoImg(team(S.teamId), 16)} <strong>${esc(team(S.teamId).name)}</strong> got ${S.gets.map(nm).join(", ") || "nothing"}</span>`).join("")}</span></label>`;
-      }).join("");
-      let results = `<p class="muted small">Check a trade to see the season without it.</p>`;
-      if (set.size) {
-        const real = wiRealScores(WK), { scores, hit } = wiUndoScores(WK, real, trades.filter((T) => set.has(String(T.id))));
-        const R = wiStandings(real), W = wiStandings(scores), BR = wiBracket(R.order, real), BW = wiBracket(W.order, scores);
-        const ids = W.order.filter((id) => hit.has(id));
-        results = `${wiChanges(R, W, BR, BW, ids)}
-          <div class="section-head"><h2>Standings without ${set.size === 1 ? "that trade" : "those trades"}</h2></div>${wiTable(R, W, BR, BW, hit)}
-          ${wiBracketHtml(BW, `Playoffs without ${set.size === 1 ? "that trade" : "those trades"}`)}`;
+    {
+      const byTeam = Object.fromEntries(Object.entries(now).map(([id, ps]) => [id, ps.map((p) => ({ id: p.id, eligible: p.eligible }))]));
+      const sc = wiFixedScores(WK, byTeam);
+      S.current = { scores: sc, W: wiStandings(sc) };
+    }
+    if (undoneMv.length && actReady && weeksReady) {
+      const { scores, hit } = wiUndoScores(WK, real, undoneMv);
+      S.moves = { scores, W: wiStandings(scores), hit };
+    }
+    for (const s of Object.values(S)) s.B = wiBracket(s.W.order, s.scores);
+    const me = myTeamId() != null ? String(myTeamId()) : null;
+    const results = (k, title) => {
+      const s = S[k];
+      const ids = k === "moves" ? s.W.order.filter((id) => s.hit.has(id)) : me && s.W.rec[me] ? [me] : [];
+      // Week by week: your team (or the first team a move touched), any team, or all of them.
+      let sel = state.wiWeekTeam;
+      if (!sel || (sel !== "ALL" && !b.teams[sel])) sel = k === "moves" && ids.length && !(me && ids.includes(me)) ? ids[0] : me && b.teams[me] ? me : "ALL";
+      return `${wiChanges(R, s.W, BR, s.B, ids)}
+        <div class="section-head"><h2>Standings ${title}</h2></div>${wiTable(R, s.W, BR, s.B, s.hit)}
+        ${wiWeekly(real, s, BR, sel)}
+        ${wiBracketHtml(s.B, `Playoffs ${title}`)}`;
+    };
+    if (mode === "draft") {
+      if (!D) body = wait("Loading the draft…");
+      else if (!S.draft) body = `<p class="muted">${D.error ? esc(D.error) : "This league's draft isn't available."}</p>`;
+      else {
+        const per = Math.round(D.picks.length / Math.max(1, new Set(D.picks.map((pk) => pk.teamId)).size));
+        const kept = me ? D.picks.filter((pk) => String(pk.teamId) === me && (now[me] || []).some((p) => String(p.id) === String(pk.playerId))).length : 0;
+        body = `<p class="muted small wi-note">Every team keeps the ${per} players it drafted all season: no pickups, drops or trades. Each week it starts its best lineup by ESPN's projections for that week (so injured, benched and bye-week players sit) and scores what those players really scored.${me ? ` ${kept} of your ${per} draft picks are still on your roster.` : ""}</p>
+          ${results("draft", "with draft-day rosters")}`;
       }
-      body = `<p class="muted small wi-note">From each trade on, both teams keep what they gave up and lose what they got. Each week they keep the lineup they really set; a returning player takes the spot left open by the player who leaves (or the best bench player does, if he can't play there). Every other team's scores are real; weeks still to come use projections.</p>
-        ${trades.length ? `<div class="wi-trades">${list}</div>${results}` : `<p class="muted">No completed trades in this league this season.</p>`}`;
+    } else if (mode === "current") {
+      body = `<p class="muted small wi-note">Every team plays the roster it has right now, all season long. Each week it starts its best lineup by ESPN's projections for that week (so injured, benched and bye-week players sit) and scores what those players really scored.</p>
+        ${results("current", "with today's rosters")}`;
+    } else {
+      if (!A || A === "loading") body = wait("Loading moves…");
+      else if (A.error) body = `<p class="muted">${esc(A.error)}</p>`;
+      else if (!moves.length) body = `<p class="muted">No completed moves in this league this season.</p>`;
+      else {
+        // Filters: what kind of move, and whose. Opens on the whole league.
+        const F = (state.wiF ||= { kind: "all", team: "ALL" });
+        const involves = (M, tid) => M.mv.some((x) => x.from === tid || x.to === tid);
+        const shown = moves.filter((M) => (F.kind === "all" || M.kind === F.kind) && (F.team === "ALL" || involves(M, F.team))).reverse();
+        const nmIdx = {};
+        for (const wk of wiWeeks()) for (const s of state.weekCache[wk]?.sides || []) for (const pl of s.players) nmIdx[String(pl.id)] ||= pl.name;
+        const nm = (pid) => esc(A.players?.[pid]?.[0] || nmIdx[String(pid)] || `Player ${pid}`);
+        const wkOf = (sp) => { for (let wk = 1; wk <= b.weeks; wk++) if (wiSps(wk).includes(sp)) return wk; return sp; };
+        const row = (M) => {
+          const on = set.has(M.id), forced = auto.has(M.id), part = partial.get(M.id);
+          const when = M.week ? `Wk ${wkOf(M.week)}` : "Preseason";
+          const date = M.found ? "found from weekly rosters" : new Date(M.date).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+          const what = M.kind === "trade"
+            ? M.sides.map((Sd) => `<span class="wi-tr-side">${logoImg(team(Sd.teamId), 16)} <strong>${esc(team(Sd.teamId).name)}</strong> got ${Sd.gets.map(nm).join(", ") || `<span class="muted">players who were gone again by the next week</span>`}</span>`).join("")
+            : `<span class="wi-tr-side">${logoImg(team(M.teamId), 16)} <strong>${esc(team(M.teamId).name)}</strong>${M.adds?.length ? ` added ${M.adds.map(nm).join(", ")}` : ""}${M.adds?.length && M.drops?.length ? "," : ""}${M.drops?.length ? ` dropped ${M.drops.map(nm).join(", ")}` : ""}</span>`;
+          return `<label class="wi-trade ${on ? "on" : ""} ${forced ? "forced" : ""} ${part && !on ? "partly" : ""}"><input type="checkbox" data-wtr="${esc(M.id)}" ${on ? "checked" : ""} ${forced ? "disabled" : ""}>
+            <span class="wi-tr-body"><span class="wi-tr-when"><span class="wi-kind k-${M.kind}">${WI_KIND[M.kind] || M.kind}</span> ${when} · ${date}${M.bid ? ` · $${M.bid}` : ""}${forced ? ` · <em>undone too: it traded a player from a move you undid</em>` : part ? ` · <em>${part.map(nm).join(", ")} part undone too</em>` : ""}</span>${what}</span></label>`;
+        };
+        const kinds = [["all", "All"], ["trade", "Trades"], ["waiver", "Waivers"], ["freeagent", "Free agents"], ["drop", "Drops"]];
+        const picker = `<div class="wi-filters">
+            <div class="seg wi-kinds" role="group" aria-label="Kind of move">${kinds.map(([k, l]) => `<button type="button" data-wk="${k}" class="${F.kind === k ? "active" : ""}">${l}</button>`).join("")}</div>
+            ${me && b.teams[me] ? `<button type="button" class="linkish wi-mine-f" data-wme="1">${F.team === me ? "Show all teams" : "Just my team"}</button>` : ""}
+            <select class="wi-team-f" aria-label="Team"><option value="ALL">All teams</option>${Object.values(b.teams).map((tm) => `<option value="${tm.id}" ${String(tm.id) === F.team ? "selected" : ""}>${esc(tm.name)}</option>`).join("")}</select>
+          </div>
+          <div class="wi-bar"><span class="small muted">${shown.length} move${shown.length === 1 ? "" : "s"} shown · <strong>${set.size}</strong> undone${auto.size ? ` (${auto.size} automatically)` : ""}${partial.size ? ` · ${partial.size} other${partial.size === 1 ? "" : "s"} adjusted` : ""}</span>
+            <span class="wi-acts">${shown.length ? `<button type="button" class="linkish" data-wall="1">Undo all shown</button>` : ""}${state.wiUndo.size ? `<button type="button" class="linkish" data-wclr="1">Clear</button>` : ""}</span></div>
+          <div class="wi-trades wi-scroll">${shown.map(row).join("") || `<p class="muted small">No moves match.</p>`}</div>`;
+        body = `<p class="muted small wi-note">Check any trades, waiver claims, pickups or drops to see the season without them. Players go back where they came from (a team, or free agency) from that week on. Each team keeps the lineups it really set, and a returning player fills the spot left open. A later move of the same player is undone too.</p>
+          ${picker}
+          ${!set.size ? `<p class="muted small">Check a move to see the season without it.</p>` : !weeksReady ? wait("Loading every week's lineups…") : results("moves", `without ${set.size === 1 ? "that move" : "those moves"}`)}`;
+      }
     }
+    // Side by side: every scenario that's ready.
+    const cols = [["draft", "Draft day"], ["current", "Current"], ["moves", "Undo moves"]].filter(([k]) => S[k]).map(([k, l]) => ({ key: k, label: l, S: S[k].W }));
+    if (cols.length) body += wiCompare(R, cols, mode);
   }
   el.innerHTML = `<div class="section-head"><h2>What if…</h2></div>${seg}${body}`;
-  el.querySelectorAll("[data-wi]").forEach((btn) => btn.addEventListener("click", () => { state.wiMode = btn.dataset.wi; renderWhatIf(); }));
+  const listEl = el.querySelector(".wi-scroll");
+  if (listEl && state.wiListTop) listEl.scrollTop = state.wiListTop;
+  const keepList = () => { state.wiListTop = el.querySelector(".wi-scroll")?.scrollTop || 0; };
+  el.querySelectorAll("[data-wi]").forEach((btn) => btn.addEventListener("click", () => { state.wiMode = btn.dataset.wi; keepState(el, renderWhatIf); }));
+  el.querySelectorAll("[data-wk]").forEach((btn) => btn.addEventListener("click", () => { state.wiF.kind = btn.dataset.wk; state.wiListTop = 0; keepState(el, renderWhatIf); }));
+  el.querySelector(".wi-team-f")?.addEventListener("change", (e) => { state.wiF.team = e.target.value; state.wiListTop = 0; keepState(el, renderWhatIf); });
+  el.querySelector("[data-wme]")?.addEventListener("click", () => { const me = String(myTeamId()); state.wiF.team = state.wiF.team === me ? "ALL" : me; state.wiListTop = 0; keepState(el, renderWhatIf); });
+  el.querySelector(".wi-wk-team")?.addEventListener("change", (e) => { state.wiWeekTeam = e.target.value; keepState(el, renderWhatIf); });
   el.querySelectorAll("[data-wtr]").forEach((cb) => cb.addEventListener("change", () => {
+    keepList();
     const s = new Set(state.wiUndo);
     if (cb.checked) s.add(cb.dataset.wtr); else s.delete(cb.dataset.wtr);
     state.wiUndo = s;
     keepState(el, renderWhatIf);
   }));
+  el.querySelector("[data-wall]")?.addEventListener("click", () => {
+    keepList();
+    state.wiUndo = new Set([...state.wiUndo, ...[...el.querySelectorAll("[data-wtr]")].map((x) => x.dataset.wtr)]);
+    keepState(el, renderWhatIf);
+  });
+  el.querySelector("[data-wclr]")?.addEventListener("click", () => { keepList(); state.wiUndo = new Set(); keepState(el, renderWhatIf); });
 }
 
 // ---------- A playoff game: the matchup, and both teams' best possible lineups ----------
